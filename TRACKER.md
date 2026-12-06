@@ -115,6 +115,186 @@ interim route.
     from the same data: Warcraft II's Daemon has a flyer's movement class, so it is a poor
     stand-in for Warcraft I's walking Daemon and Elementals; whether a Critter fights still
     needs the game. The converter's table stays as it is until the revised one is approved.
+    **Seen by Maxx444, 2026-12-06, on `W1 orc04`:** the level's 17 Slimes are Critters (the
+    wasteland place's boars), and since they belong to the enemy, the player's units go for
+    them on an attack-move. Maxx444 asked whether they are placeholders: they are, for Spider
+    21, Slime 22 and Scorpion 24. **They do not fight back (Maxx444, 2026-12-06).** Read from
+    the converted map's own unit data the same day: the Critter has the Slime's hit points
+    (150) and damage, but three things every ground fighter there has (Grunt, Ogre, Skeleton,
+    Attack Peon, Uther) it lacks: "can target" is 0 (theirs is 1, ground), the right-click
+    action is 2, move (theirs is 1, attack), and its flags have no 0x80000 (all the fighters
+    carry it). Its reaction ranges are 20 and 10 as stock. Of the units with a look of their
+    own that are outside the loader's free numbers, only Critter 57, Skeleton 55, Daemon 56
+    (a flyer), Dwarves 14 and Sappers 15 (right-click 5, they blow up) are left; the spare
+    fighters (Attack Peon 17, Ranger 18, Berserker 19, Cho'gall 49, Gul'dan 51, Uther 52,
+    Zuljin 53) share another unit's look. Options put to Maxx444; nothing changed yet.
+    **For the revised table, read from Warcraft I's own numbers 2026-12-06:** Warcraft I has
+    no wildlife. The only types with no damage at all are Peasant, Peon, Wounded 16 (human04
+    x5), Griselda 17 (orc04 x1) and Garona 18 (orc08 x1); Spider is 3+1, Slime 0+1 with armor
+    10, Scorpion 0+3. The three creatures stand together on five of the ten dungeon levels
+    that have any (orc08, one_d02, one_d05, one_d06, one_d07), always the enemy's, so they
+    need three stand-ins that fight. And the table has the opposite fault too: Griselda and
+    Garona stand as Grunts, which fight (a Grunt on the map gives them its 9+1), while
+    Warcraft I's do no damage.
+    **Trial of a fighting Critter (on Maxx444's word, 2026-12-06; not seen in the game yet):**
+    `w1r-port pud <level> --fighting-critter` gives the Critter, in that map's unit data only,
+    what the Grunt has and it lacks: may attack ground units (0 -> 1), right-click order
+    attack (2 -> 1), the Grunt's reaction ranges (20 and 10 -> 6 and 4), the "can attack"
+    flag, and sight 2 -> 4. Its Warcraft I hit points, armor and damage stay. Only where a
+    creature that fights stands as a Critter on the map. `all` does not use it. `W1 orc04`
+    built this way is in the test copy; against the map that was there, six bytes differ, all
+    the Critter's. Undo: `w1r-port pud orc04` writes the old map again, byte for byte. 82
+    tests, lint clean.
+    **Seen by Maxx444 the same day: "they path towards but don't fight".** So the map's unit
+    data does take: the Critter now goes for units near it. Why no blow lands, read from the
+    game's own unit script (`Rez\script.bin`, the same file in Main and the test copy): the
+    Critter's attack state (state 4) holds no code but a jump into the waiting loop, while
+    every fighter's has its frames and the code for "the blow lands" (11) in it (Grunt,
+    Skeleton, Peon, Dwarves, Daemon all read). A map cannot change that file. The plugin's
+    list of file reads shows the game opens `Rez\script.bin` through `SFileOpen` at every
+    map loading, right after map init ends (three loadings in one launch, three reads), so
+    the plugin could hand the game a built copy on the port's maps, as it does the units'
+    sheets. Options put to Maxx444; nothing more changed, and the trial map stays in the
+    test copy for the next try.
+    **Maxx444, 2026-12-06: "Use other units"** (not the plugin and the script). Read for the
+    choice the same day, from the map's unit data, the game's unit script and
+    `Art\hd\sprites.json`: of the spare ground units outside the loader's free numbers, only
+    Dwarves 14 (`human/dwarves`) and Goblin Sappers 15 (`orc/goblins`) have a sprite and a
+    script table of their own; both have an attack state with a blow, 40 hit points, damage
+    4+2, range 1, "can target" 1, but right-click order 5 and flags 0x0A080001 (the Grunt's
+    plus 0x02000000). Attack Peon 17 shares the Peon's sprite and script table (with Peasant
+    and Attack Peasant) and is a plain fighter (right-click 1, the Grunt's flags). Cho'gall
+    49 and Uther 52 are plain close fighters too, with the Ogre's and the Knight's script
+    table. Ranger 18, Berserker 19, Gul'dan 51 and Zuljin 53 shoot. Proposal put to Maxx444:
+    Slime -> Dwarves, Spider -> Sappers, Scorpion -> Attack Peon, tried first on `W1 orc04`
+    and `W1 orc08` in the test copy. Not known until tried: whether a computer's Dwarves or
+    Sappers hit as fighters or blow themselves up.
+    **Maxx444, 2026-12-06: do all the pairs of the comparison sheet first** (w2r-lab's
+    `w1r-w2-comparison-sheet.html`: 48 pairs, 20 stand-ins and 28 true counterparts), "the
+    stand-ins only" and "the true counterparts only" being the sheet's two lists. Read for it
+    from the game's `Rez\unitdata.dat`: which units share a sprite. Warcraft II has 15 looks
+    for land units that fight (Footman 1045, Grunt 1046, Peasant 1047, Peon 1048, Ballista
+    1049, Catapult 1050, Knight 1051, Ogre 1052, Archer 1053, Axethrower 1054, Mage 1055,
+    Death Knight 1058, Dwarves 1033, Sappers 1034, Skeleton 1069), the flying Daemon 1070 and
+    the Critter; every hero and second-tier unit shares one of those (Paladin, Lothar, Uther
+    the Knight's; Ogre-Mage, Cho'gall the Ogre's; Khadgar the Mage's; Gul'dan the Death
+    Knight's; Attack Peasant and Attack Peon the workers'). Warcraft I has 27 looks for its
+    28 unit types. So stand-ins alone cannot give every Warcraft I unit a look of its own.
+    **Maxx444 then made it plain (2026-12-06): "the true counterparts only".** So the
+    stand-ins wait, the table below with them, and the 28 true counterparts are done first.
+    Left of those: the two Skeletons (their frames are in the Orc sheet the plugin already
+    builds), the Daemon (in the per-terrain `units_common_<era>` sheets), 15 buildings (in
+    the per-terrain `units_human_<era>`, `units_orc_<era>` and, for the Gold Mine,
+    `units_common_<era>` sheets; the port's maps use three terrains: forest, swamp, xswamp),
+    and two that share a look with a unit already drawn: the Ogre (unit 7, drawn as the
+    Raider) and Lothar (the Knight's sprite). Order: Skeletons, buildings, Daemon; the Ogre
+    and Lothar need Maxx444's word.
+    - **The Skeleton: built and in place 2026-12-06, not seen in the game yet.** The puzzle of
+      its sheet's size is answered by measuring: Warcraft II's own Skeleton is drawn at half
+      the usual measure (HD canvas 225 for an old sprite of 56, where the rule gives 500; its
+      picture about 3.3 HD pixels to one old pixel, a Grunt's about 7). Warcraft I's is now
+      drawn to that same measure (`measure` in `unitart.rs`), so the game treats it as it
+      does its own. It is the levels' Skeleton (type 27, `dskel`, 75 frames, no team
+      colour), not the one a Necrolyte raises (type 26, `oskel`); it is in `SHEET_UNITS`,
+      built into the plugin's sheets only and not into an Arcade package. `unit-sheets`
+      builds it with the Orc side: 70 frames, standing about 94 x 90 where the game's own is
+      96 x 96, none past the canvas, every other unit's frames as before. Only the Orc
+      sheets and `built.txt` changed in the plugin's folder (the Human sheets and the card
+      pictures came out byte for byte the same); both games' stock sizes match all three
+      lots. No new plugin version was needed. 82 tests, lint clean. The set that was in
+      place before is kept in scratch (`unit-sheets-032`). To see: a Skeleton on a dungeon
+      map (human08, orc08, one_d01, one_d03, one_d05, one_d06, one_d07), its size beside
+      other units, and its death (the bones). No card picture for it yet
+    - **The 15 buildings: surveyed 2026-12-06, nothing built yet.** Warcraft II keeps two
+      frames a building (0 finished, 1 being built) on a square HD canvas of its cells x 216
+      + 122 (554 for 2 cells, 770 for 3, 986 for 4), in `units_human_<era>` and
+      `units_orc_<era>`, the Gold Mine in `units_common_<era>`. Names by terrain: plain in
+      forest; `x_` for every building in xswamp; in swamp (the dungeons' place) only
+      `l_farm`, `l_lmill` and `l_mine` are its own. Warcraft I keeps `<name>_1.grp` (three
+      frames of building) and `<name>_2.grp` (finished), their HD frames in its forest and
+      swamp sheets at 16 HD pixels to one. At the port's 13.5 the finished Farm comes to
+      about 467 x 429 on Warcraft II's 554, the Barracks 640 x 592 on 770, the Town Hall 660
+      x 671 on 986 (Warcraft I's hall is 3 cells, Warcraft II's 4). To build: a buildings
+      part of `unit-sheets` that writes those nine per-terrain sheets with their masks as
+      further lots, which the plugin as it is (0.3.2) should take, to be checked
+    - **The 15 buildings: built 2026-12-06 into scratch (`unit-sheets-034`), not in place,
+      not seen in the game.** `unit-sheets` (without `--only`) now also writes, for forest
+      and for xswamp, copies of `units_human_<era>`, `units_orc_<era>` and
+      `units_common_<era>` (sprites, and masks where anything in them changes: the Gold Mine
+      has no team colour, so the two common masks sheets stay the game's own) with Warcraft
+      I's buildings in the stock buildings' frames: 20 more files, six more lots in
+      `built.txt` (`units` + `<side> <era> buildings` + the list), 33 files and 270 MB in
+      all. The table is `BUILDINGS` in `unitsheets.rs`, the frames come from
+      `unitart::Terrain` (forest levels from Warcraft I's forest sheets, swamp levels from
+      its swamp sheets). Frame 0 is Warcraft I's `<name>_2` (finished), frame 1 its
+      `<name>_1` third picture (being built); the Gold Mine's one picture serves both of
+      Warcraft II's. Each sits with the middle of its old canvas on the middle of Warcraft
+      II's, at 13.5. What that gives:
+      - Farm, Barracks, Church, Tower, Lumber Mill, Stables and the Gold Mine have the same
+        ground in both games and fill it. The Town Hall (3 cells on Warcraft II's 4) and the
+        Blacksmith (2 on 3) are smaller than their ground and sit in its middle
+      - Cut at the canvas's edge: the Orc Farm (31 of 539 HD pixels on the left, both
+        frames), the Orc Barracks being built (15 of 785) and finished (2 of 768)
+      - Team colour only where Warcraft I has a mask: Human Barracks and Lumber Mill; Orc
+        Farm, Barracks, Tower, Town Hall, Lumber Mill, Blacksmith. The other Human buildings
+        keep their painted blue for every player. The stock masks of all 15 are taken out
+      - The 12 files of the set in place came out byte for byte the same; every lot's stock
+        sizes match both games; the game asks for the terrain sheets the same way as for the
+        big two (seen in the plugin's reads log), and the plugin's stamp rules take the new
+        lots as they are, so no new plugin version is needed. 83 tests, lint clean
+      - **Maxx444 on the first build, 2026-12-06: the Town Hall and Blacksmith are to "occupy
+        their w1r foot print", and for the cut Orc pictures "rescale instead?".** Both done
+        the same day, in scratch (`unit-sheets-035`, maps in `ground-trial`), not in place:
+        - Ground: the converter writes Warcraft I's ground into the map's own unit data for
+          every building that is Warcraft I's own in Warcraft II and differs: Town Hall and
+          Great Hall 4 x 4 -> 3 x 3, both Blacksmiths 3 x 3 -> 2 x 2, with the picking box
+          that goes with it (`UnitData::set_size`: the sizes at 2446 and the boxes at 2886,
+          cells x 32 - 1). Those buildings then stand exactly where Warcraft I has them and
+          are no longer moved; not with `--stock-units`. Of the 24 campaign maps, 7 still
+          have a building of another size, all stand-ins (set aside). **Not known until
+          seen in the game:** whether the game takes a building's ground from a map's unit
+          data (placing, walking round it, building a new one), and that the picture then
+          sits in the middle of the smaller ground. Also to see: a hall of 3 x 3 upgraded to
+          a Keep or Stronghold, which stay 4 x 4 (the maps do not limit what may be built)
+        - Fit: a building whose picture reaches past Warcraft II's canvas is drawn smaller
+          about the middle of its ground, both its pictures alike, so nothing is cut
+          (`Terrain::measure_that_fits`): Orc Farm at 89.4% (forest) and 89.6% (swamp), Orc
+          Barracks at 96.6% and 96.8%, Orc Tower at 99.4%. Only the four Orc terrain sheets
+          differ from the first build. 84 tests, lint clean
+      - **Put in place 2026-12-06 on Maxx444's "Yes, both", game closed:** the 33 files of
+        `unit-sheets-035` are in the plugin's `data\units` (compared byte for byte; plugin
+        still 0.3.2, loader `verify` ok), and all 187 port maps were rebuilt (`all`, none
+        failed) and copied into the Test copy's `Maps\0 Warcraft I port` (compared byte for
+        byte). That also replaced the fighting-Critter trial `W1 orc04` with the plain map.
+        The fan levels' folder was not rebuilt (its halls still stand on 4 x 4). Main has no
+        port maps. Not seen in the game yet
+      - To see once in place: buildings on a forest map (human01) and a swamp map (orc01),
+        being built and finished, the Town Hall and Blacksmith on their larger ground, the
+        selection box, the Orc Farm's left edge, a mine with a worker inside, and the loading
+        time (five more pictures are handed a map)
+    - **The Ogre: Maxx444, 2026-12-06: "Keep the Raider".** Unit 7 stays drawn as the
+      Raider; Warcraft I's Ogres go on being drawn as Raiders until the stand-ins are taken
+      up. Lothar's sprite is the Knight's, so he is drawn as Warcraft I's Knight (his card
+      picture is his own); nothing to do there by this method
+    **Revised table proposed 2026-12-06, not approved yet, nothing changed (set aside):**
+    - Stay as they are: Raider -> Ogre 7, Spearman -> Axethrower 9, Conjurer -> Mage 10,
+      Warlock -> Death Knight 11, Cleric -> Paladin 12, Necrolyte -> Ogre-Mage 13, Wounded ->
+      Peasant 2, Brigand -> Attack Peasant 16, Water Elemental -> Daemon 56 (placed on no
+      level), and the four buildings (Temple, Kennel, Stormwind Keep, Blackrock Spire)
+    - Move: Slime -> Dwarves 14, Spider -> Sappers 15, Scorpion -> Attack Peon 17, Warcraft
+      I's Ogre -> Cho'gall 49 (off the Raider's number, so it gets its own numbers), Fire
+      Elemental -> Uther 52 (off the Daemon's number), Medivh -> Gul'dan 51 (off the free
+      number 24), Griselda and Garona -> Critter 57 (they do no damage in Warcraft I)
+    - That uses every spare close fighter (14, 15, 17, 49, 52) and keeps off the free numbers
+    - To be tried in the game: whether a computer's Dwarves and Sappers hit or blow up, and
+      whether a level ends when the Critter that is Griselda is dead (fallback: Peon 3)
+    - Still sharing a look after it: Cleric and Lothar (the Knight's), Necrolyte and the
+      Ogre (the Raider's), Medivh (the Warlock's), Wounded and Brigand (the Peasant's),
+      Scorpion (the Peon's), Fire Elemental (the Knight's)
+    - The true counterparts: 8 are done and seen (Footman, Grunt, Peasant, Peon, both
+      Catapults, Knight, Archer); left are Lothar (card picture done, look shared), Ogre
+      (above), the two Skeletons (art: the sheet-size puzzle), the Daemon (flies in Warcraft
+      II; its walking script has a code not decoded), and 15 buildings (art not built)
 
 **F. The plugin (decided by Maxx444, 2026-11-29)**
 
@@ -468,6 +648,11 @@ First trial, one unit (the Human Footman):
       Checked by eye as a grid, `out\game-test\2026-11-29-icons-*.png`. Which picture a unit
       shows was read from both programs' tables
 - [ ] The nine card pictures seen in a game, HD and classic, with the player's colour
+      - Partly seen, 2026-12-06, by Maxx444: a Custom Scenario on `W1 orc01` in the test copy,
+        HD, as Orc. Warcraft I's pictures show in the selection panel and on the Barracks'
+        train buttons, while the units on the map are Warcraft II's (nothing brings a unit's
+        art into single player yet: the plugin, 0.2.3, only looks). Still to see: the Human
+        side, classic graphics, and each of the nine named one by one
 - [ ] **ONHOLD** The card pictures for players: files on disk work only in a copy of the game.
       The loader's extension format refuses `icon` and `portrait` in a unit entry (asked of its
       tool, 2026-11-29); its conversion bundles do carry portrait sheets
@@ -560,9 +745,13 @@ After the trial:
       for a loaded look and no table of art files (asked 2026-12-05). The game picks the
       loaded sprite by its file (`art/unit/human/peong.grp` and so on), which the loader
       does not redraw.
-      - [ ] **Ask the loader's author** for a place in a unit entry (then every player of
+      - [x] **Ask the loader's author** for a place in a unit entry (then every player of
             an Arcade game sees them), by email to the loader's support address. Drafted
-            2026-12-05 (`share\to-beau\`, not in the repository); not sent
+            2026-12-05, updated and **sent by Maxx444 on 2026-12-06** (`share\to-beau\`,
+            not in the repository). It also asks for a way to tell a plugin that an
+            extension is in force, and names the loaded tankers only so the answer can
+            cover every unit with a loaded look; the port has no use for those. No answer
+            yet
       - [ ] **The port's plugin** hands the game these pictures in place of its own, on
             this computer only. Maxx444's terms (2026-12-05): in multiplayer the plugin's
             art and sound work goes on and off with the Arcade extension; the probe stays
@@ -672,6 +861,281 @@ the repository yet** (Maxx444, 2026-12-05: everything else is pushed, the plugin
       as `log-previous.txt`. Each line is handed over as it is said, so what was said before
       a crash is on disk. The loader's log gets only loading, hooks going in and out, and
       warnings; if the plugin's own log cannot be written, its lines go there instead
+- [ ] The plugin's own log folder (plugin 0.2.3, built 2026-12-06; Maxx444's rules of that
+      day, passed on by another session and checked against the saved note). Everything the
+      plugin writes down goes into `logs\w1r-port\` in the loader's folder, which it makes
+      if it is missing:
+      - a log for each launch of the game, named by its time on the computer's own clock
+        (`2026-12-06_00-01.log`), with the launch's list of file reads beside it
+        (`..._reads.log`);
+      - a file for each match (`match_<time>_<map>.log`) with the match's lines and, with
+        "Write Probe File" on, the game's tables. So the tables of every match of a sitting
+        are kept, where `probe.txt` held only the last;
+      - about 10 MB a file, then `..._2.log`; nothing dropped;
+      - launch logs kept for the last 50 launches or 14 days, whichever covers more, older
+        ones deleted when a new launch starts its log; match files never deleted by the
+        plugin on its own, nor any file it does not know by its name;
+      - the loader's log gets one line that says where the launch's log is (at loading with
+        the switch on, or when the switch is turned on) and warnings; nothing else. The hook
+        lines went to the plugin's log;
+      - on the plugin's card in the plugin manager (the gear on the title screen): the
+        checkbox "Debug Log" (on by default, kept between runs, not on the options screen),
+        which is the master switch (off: no file is written and the watcher's hooks are
+        out; confirmed by Maxx444 on 2026-12-06), and the button "Clean up match logs",
+        which asks before it deletes anything;
+      - the three older switches stay on the options screen for the time being (Maxx444
+        will say when they go) and count while "Debug Log" is on.
+      `w1r-port logs` collects the latest launches and the matches since. 62 tests, lint
+      clean; `out\plugin\w1r-port-0.2.3.zip`. **Installed 2026-12-06 on Maxx444's word
+      (the loader's tool: "updated w1r-port 0.2.2 -> 0.2.3"; the installed library is the
+      built one). Not seen in the game yet:** the folder and its files, the checkbox and
+      the button on the plugin's card. To watch: with the probe on, every match adds about 200 KB that stays until
+      a clean-up
+- [ ] Units in single player, by the plugin (Maxx444, 2026-12-06: the plugin's swap, units
+      first; other art and sound after). What the sitting of 2026-12-06 showed (plugin
+      0.2.3, test copy, HD, Custom Scenario on `W1 orc01`, 310 requests): the classic unit
+      sprites (`Art\Unit\...\*.grp`, 126) and the sounds (46 `.wav`) go through `SFileOpen`;
+      of the HD sheets of units only the descriptions do (`Art/hd/unit/units_*_sprites.json`,
+      `_masks`, `_water`, 15 files), and the one picture seen through `TextureFileRead` was
+      the classic terrain sheet. So the HD pictures themselves take a route the watcher did
+      not see. Found in the game's program: the texture loader's thread has two kinds of
+      job, a whole-file read that the game decodes itself (`TextureFileRead`, the indexed
+      classic sheets) and a picture load by path, which the loader publishes as `StbiLoad`
+      (`unsigned char*(__cdecl*)(const char* path, int* x, int* y, int* comp, int req_comp)`,
+      0x107D70 into the program of build 1.0.2.2818; it opens the path itself, so a swap can
+      hand it another file's path). Steps:
+      - [x] Seen in the game, 2026-12-06 (Maxx444's match on `W1 orc01`, test copy, HD;
+            `logs\w1r-port\2026-12-06_04-40_reads.log`, 405 requests): `StbiLoad` was hooked
+            at the expected place and **every HD picture comes through it**: 105 pictures,
+            93 of them of units, all 93 on the texture loader's thread while the map loads
+            (the game held the port map's path when the loading began). The sheets of units
+            are loaded afresh for each map, by whole path under the game's `data` folder:
+            for each of `units_common_<era>`, `units_human_common`, `units_human_<era>`,
+            `units_orc_common`, `units_orc_<era>` a `_sprites`, `_masks` and `_water`
+            picture (up to 8183 x 7447), each after its `.json` through `SFileOpen`. The
+            loader's 26 unit slots are loaded the same way from `w2r\art\slotN*.png`, and in
+            single player all of them are its 1 x 1 stand-ins. How the game finds a unit's
+            HD frames: `Art\hd\sprites.json` names, for each classic sprite
+            (`art/unit/orc/grunt.grp`), a group of sheets (`orc_common`) and a frame-name
+            start (`grunt_`); the loader's merged copy adds its slots the same way
+            (`...\w2r\art\slot20.grp` -> `w2rx_slot20`, `u20_`). The converter's unit art
+            (`out\ext\*\art`) is already in that shape: Warcraft II's frame order and canvas,
+            a sheet and a mask sheet for each unit, no classic sprite of its own
+      - [x] Look first: plugin 0.2.4 (built 2026-12-06) adds `StbiLoad` to the watcher, look
+            only. It hooks it only where the loader puts it at that place, lists each picture
+            with its width and height, marks the pictures of units, and answers first whether
+            the HD pictures of units come through it and on which thread. 63 tests, lint
+            clean; `out\plugin\w1r-port-0.2.4.zip`. **Installed 2026-12-06 on Maxx444's word
+            (the loader's tool: "updated w1r-port 0.2.3 -> 0.2.4"; the installed library is
+            the built one), and run in the game the same day (the item above)**
+      - [ ] The swap itself: which pictures and descriptions to hand over for a port map
+            (HD sheets, classic `.grp`), built from the user's own Warcraft I, and undone
+            when the match ends. Options go to Maxx444 before anything changes the game.
+            **Maxx444 chose A on 2026-12-06**, also because it is the one that carries to
+            other players (it needs only the plugin and art built on their own computer,
+            and no changed game files, so no test copy and no switcher; B leans on slots
+            that exist only where the port's Arcade packages are installed). The two put
+            to Maxx444: (A) hand the game changed copies of
+            its own sheets of units, with Warcraft I's frames under the Warcraft II units'
+            names, built on the user's computer from both games (only the two routes seen;
+            reaches loaded workers and later buildings; large files); or (B) hand the port's
+            art under the loader's slot names and point the unit types at the slots (small
+            files, the same art as the Arcade extension; how the game is pointed at a slot
+            is not known yet, and it leans on the loader's own workings). Recommended: A,
+            starting with one unit in HD
+      - [x] Route A, first trial: the Grunt, HD, port maps in single player (**seen in the
+            game on 2026-12-06 with plugin 0.3.1**, after the first try failed for want
+            of memory: both are told below; built
+            2026-12-06; **installed the same day on Maxx444's word**: the Grunt's sheets
+            built into `plugins\w1r-port\data\units` (62 MB, the same files as the trial
+            build that was looked at), and the loader's tool said "updated w1r-port 0.2.4
+            -> 0.3.0", the installed library being the built one. The installed game and
+            the test copy have the same four sheets by size, so the sheets serve both.
+            **Not seen in the game yet**).
+            - The tool: `w1r-port unit-sheets [--only grunt]` (`unitsheets.rs`) builds, for
+              each side with a unit in it, `units_<side>_common_sprites` and `_masks`
+              (picture and description) with Warcraft I's frames under the Warcraft II
+              sprite's names (`grunt_0`.., `grunt_0_team`..), every other frame copied
+              from the game's sheet, all laid out afresh, plus `built.txt` (the game's
+              files it was built from, with their sizes). Default folder: the plugin's
+              data folder, `w2r\plugins\w1r-port\data\units`. **It runs once, and again
+              after either game or the port has changed; never while the game runs**
+              (Maxx444 asked, 2026-12-06). Grunt alone: about 3 seconds; sheet 8192 x
+              7562 against the game's 8183 x 7447; every other frame checked by eye on a
+              sample (Peon, Dragon unchanged)
+            - Room: the game's sheets stop at 8192 a side, taken as a limit. All of a
+              side fits: the Orc units that go free 27.8 M pixels and Warcraft I's need
+              26.9 M; Human 23.6 M against 23.3 M (measured 2026-12-06)
+            - The plugin, 0.3.0 (`swap.rs`): when a map begins to load it hands the built
+              files over only if "Warcraft I Rules" is on, the map is one of the port's
+              and not a saved game, the game says no other machine is in the match, the
+              built files are there, and the game's own sheets still have the sizes in
+              `built.txt`. A built file the game does not take is followed by the game's
+              own, with a warning. The hooks are now in for the watcher or for this,
+              whichever needs them, so this works with "Debug Log" off. 72 tests, lint
+              clean; `out\plugin\w1r-port-0.3.0.zip`
+            - Open: whether the game's "other machines" flag is already right when the
+              map begins to load (the plugin warns at match start if it was not); classic
+              graphics (the `.grp`); saved games; Lothar (drawn from a sprite outside
+              these sheets); a plugin folder with letters outside plain ASCII in its path
+              is refused; the art rides on the "Warcraft I Rules" switch, whose label
+              says rules (Maxx444 to say whether it gets its own)
+            - **First try in the game, 2026-12-06 (UTC): the game stopped with "Couldn't
+              load texture Art/hd/unit/units_orc_xswamp_sprites.png (no SOI)"** on the
+              third map loaded in one launch (two campaign missions, then the port's map
+              from Custom Scenario; test copy, started through the switcher's link). The
+              sheet named is the one the game loads right after the two built ones.
+              **Cause: the game ran out of room in memory.** It is a 32-bit program (4 GB
+              of addresses); the loader's report of that moment
+              (`w2r\logs\hang-1796555732.dmp`, its counters) shows it had been up to
+              3224 MB of addresses and 2767 MB of memory of its own, against about 1635 MB
+              at the most in an ordinary session. A picture needs its memory in one piece,
+              and there was no piece left. "no SOI" is only the picture loader's stale
+              reason. What filled it, from the loader's own log:
+              - The loader gets the two biggest sheets of units ready ahead of time
+                ("starting 2 slow images early", its Fast PNG setting; both sides' common
+                sheets, about 245 MB each) and hands one over when the game asks for it.
+              - **Through the switcher's link the game never picks those up**: the loader
+                knows them by the folder's real name (`W2R-test-copy`), the game asks by
+                the link's (`W2R-in-use`). Both sheets are then loaded twice in every
+                loading: 1610 MB of pictures where the installed game takes 1157 MB
+                (`load: images:` lines of 04:40 against every earlier loading). The
+                copies got ready stay in memory, about 490 MB a loading; the third
+                loading in one launch was the first to need more than there was. This
+                does not come from the plugin, and the installed game started from its
+                own folder does not have it. **Not measured: whether those copies pile up
+                from loading to loading or are freed after a while** (the counters fit
+                piling up); 0.3.1's memory lines will show
+              - The plugin's own part: a built sheet is no bigger than the game's (8192 x
+                7562 against 8183 x 7447), but as 0.3.0 asked for it, the sheet the loader
+                got ready for the game would stay in memory beside it. On a player's
+                computer, without any link, that alone is about 245 MB a side too many
+            - **Made safe at once:** the built sheets were moved to
+              `plugins\w1r-port\data\units-off-after-crash`, so 0.3.0 hands nothing over
+              (a game already running asks for them, does not find them, and takes its
+              own). They went back to `data\units` with 0.3.1
+            - **Plugin 0.3.1 (built 2026-12-06; installed the same day on Maxx444's word:
+              "updated w1r-port 0.3.0 -> 0.3.1", the installed library being the built one,
+              and the Grunt's sheets back in `data\units`, still matching both games' own
+              sheets by size):** (1) before a built
+              picture is loaded, the game's own is taken and freed with the game's own
+              routine (`CrtFree`, which the loader publishes), so nothing got ready stays
+              behind; without `CrtFree` nothing is handed over. Where nothing was got
+              ready this loads a picture for nothing: time, no room (about a quarter of
+              a second for both sides' masks; more with Fast PNG off). (2) Where the
+              game was started through a link, the plugin asks for the game's pictures by
+              the folder's real name while its hooks are in, so the loader's sheets are
+              picked up; a game started from its own folder is left exactly as it was.
+              (3) `memory.rs`: the debug log says how full the game is when a map begins
+              to load (written at once, with what was decided for the map, so it is
+              there if the loading fails), at the start of a match and at its end. 78
+              tests, the plugin's 50 also run as a 32-bit program; lint clean;
+              `out\plugin\w1r-port-0.3.1.zip`. **Not seen in the game.** Open: whether the
+              loader matches the real name as written (its own log line of the early
+              sheets is spelled the same way); a built sheet cannot be got ready ahead of
+              time, so a loading takes about 0.6 s a side longer than the game's own
+            - **Seen in the game, 2026-12-06 (UTC), 0.3.1, Maxx444's match on `W1 orc01`
+              (test copy through the link, HD; `logs\w1r-port\2026-12-06_05-37.log`): the
+              map loaded and the Grunts are drawn from the built sheet.** The log: "4
+              files handed over; 2 of the game's own pictures were taken first and freed";
+              the list of reads shows the game got 8192 x 7562 and 8191 x 4957 for the
+              Orc common sheet and its masks. Memory: 2901 MB free when the map began to
+              load (largest piece 1808 MB), 3131 MB free at the start of the match (2040
+              MB); a minute into the match Windows gave 234 MB of the game's own and a
+              peak of 1956 MB of addresses, against 3224 MB at the failed loading. From
+              the map's beginning to the start of the match: 1.2 s. One loading only in
+              that launch: **three loadings in one launch not tried yet**
+            - To tell the loader's author (Maxx444 to say): the sheets got ready ahead of
+              time are not picked up when the game is started through a link to its
+              folder; and a way for a plugin to name another file for a picture before it
+              is got ready would spare the taking and freeing
+      - [ ] Every unit of both sides and the workers' loaded looks (Maxx444's word,
+            2026-12-06; **built and in place the same day, not seen in the game yet**).
+            `w1r-port unit-sheets` with no `--only`, about 10 seconds: Human Footman,
+            Peasant (with gold and with wood), Catapult, Knight, Archer; Orc Grunt, Peon
+            (with gold and with wood), Catapult, Raider, Spearman. Sheets: Human 8192 x
+            7761 with masks 8191 x 3390, Orc 8192 x 7612 with masks 8191 x 4500; all
+            within 8192 a side. Checked against the game's own descriptions: every name
+            of the game's is there, no kept frame changed, nothing outside the picture,
+            no two pictures over each other; each look has as many frames as the game's
+            sprite and the same canvas; five mask names more a side (the mounted unit's
+            dying frames), which the game does not ask for. Sample frames of every look
+            looked at, both sides. The sheets in `plugins\w1r-port\data\units` (8 files
+            and `built.txt`) are the same files as the build that was checked, and the
+            game's own sheets in both the installed game and the test copy have the
+            sizes written in `built.txt`.
+            - Expected in the game: about 1.2 s longer to load a port map than with the
+              Grunt alone (both sides' big sheets are now built ones, and a built sheet
+              cannot be got ready ahead of time)
+            - Not in the port's art at all yet, so not in these sheets: the spell
+              casters and what they summon, and Lothar (drawn from a sprite outside
+              these sheets)
+            - First loading with all of them, 2026-12-06 (`W1 orc02`, log
+              `2026-12-06_05-43.log`): "8 files handed over; 4 of the game's own pictures
+              were taken first and freed"; 1.24 s from the map's beginning to the start
+              of the match; 2855 MB free at the start of the match. The loader's own
+              summary of that loading confirms the link's answer: every picture of the
+              game's is now asked for by the folder's real name, each of the game's two
+              big sheets was loaded once (the ones got ready, then freed), and the two
+              built ones once each, in about 340 ms against about 580 ms for the game's
+              own
+            - **Maxx444's look at them, 2026-12-06 (`W1 orc02`, three screenshots):** the
+              units are Warcraft I's, and the Peon's pictures with gold and with wood are
+              right. Two things said: the Spearman's card picture is not Warcraft I's
+              (the panel shows the Troll Axethrower's face), and classic graphics are
+              untouched (known and still open: the units there are drawn from the
+              classic sprites, which this method does not reach yet). Also seen in the
+              screenshots: the panel still says "Troll Axethrower" (names are not done)
+            - **Why the Spearman's card picture was missing:** the card pictures in the
+              test copy are changed game files put there on 2026-11-30 (`install ...
+              icons`); the Raider's and the Spearman's pictures were added to the tool
+              on 2026-12-05 and never put into the copy. Answered the portable way and
+              not by changing the copy's files again, see the next item
+            - Three map loadings in one launch (the case that failed): seen 2026-12-06
+              with 0.3.2, see the next item
+      - [x] The units' card pictures by the same method (plugin 0.3.2, built 2026-12-06,
+            installed the same day on Maxx444's word, **seen in the game by Maxx444 the
+            same day**: "yes they show", on `W1 orc04`).
+            `unit-sheets` with no `--only` now also builds copies
+            of the game's four portrait sheets (`Art\hd\HUD` and `Art\classic\HUD`,
+            `Portrait-face.png` and `Portrait-mask.png`; the game loads all four through
+            `StbiLoad` after the map's loading has begun, in HD too) with Warcraft I's
+            pictures in the stock units' frames: the ten units and Lothar, 44 pictures
+            and 40 masks a kind. The descriptions stay the game's, since no frame moves.
+            Looked at: Peon, Grunt, Spearman, Raider, both Catapults, Peasant, Footman,
+            Archer, Knight, Lothar are Warcraft I's; a frame not touched (Berserker) is
+            the game's.
+            - Built files now lie side by side under names made from the game's path
+              (`Art_hd_HUD_Portrait-face.png`), and `built.txt` lists them in lots: each
+              side's sheets of units, and the card pictures. The plugin takes or leaves
+              each lot by itself, and its log says which lot was left out and why
+            - **The test copy:** its four portrait sheets were the changed ones of
+              2026-11-30, and with those the plugin leaves the card pictures alone. Put
+              back on 2026-12-06 with the install of 0.3.2, on Maxx444's word, from the
+              copy's `stock-backup` (the same files as the installed game's; checked
+              byte for byte after the copying). `w1r-port install --copy <copy> icons`
+              undoes that. So on the test copy the card pictures are now Warcraft II's
+              wherever the plugin's art is off (multiplayer and Arcade games)
+            - Installed 2026-12-06: the loader says "updated w1r-port 0.3.1 -> 0.3.2" and
+              `verify` says ok; the sheets with the card pictures are in the plugin's
+              `data\units` (13 files, the same as the checked trial build), and for both
+              games all three lots' stock sizes match, so nothing should be left out
+            - Seen 2026-12-06 on the test copy, single player: `W1 orc03`, then `W1 orc04`
+              in the same launch. The plugin's log names all three lots as handed over
+              both times (12 files, 8 of the game's own taken first and freed), no lot
+              left out. Memory at match start: 949 MB taken on the first map, 1394 MB on
+              the second (largest free piece 1140 MB, then 667 MB).
+            - **Three map loadings in one launch: done** (the case that failed before).
+              The same launch went on to a third loading (`W1 orc04` again), read from
+              the plugin's log afterwards: 949, 1394 and 1396 MB taken at the three
+              match starts, and 919, 829 and 716 MB at the three match ends. So memory
+              is given back after each match and does not pile up
+            - 81 tests, lint clean; `out\plugin\w1r-port-0.3.2.zip`. A stamp with card
+              pictures in it must not be given to 0.3.1 (it would hand nothing over), so
+              the sheets are built into the plugin's folder only together with 0.3.2
+      - [ ] After that: terrain and portraits by the same method, so that a player needs
+            no changed game files (Maxx444, 2026-12-06: portable for other users, no
+            switcher)
 - [x] Answers first (2026-12-03): `reads.txt` begins with a short block that answers the
       watcher's questions outright, worked out from the list under it: in how many map
       loadings the game held the map's path when the loading began, and whether that path is

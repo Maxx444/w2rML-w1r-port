@@ -130,6 +130,22 @@ const UD_PIERCING: (usize, usize) = (2 + 4096, 1);
 /// What a unit shoots, one byte per unit (read 2026-11-29 from the game's `unitdato.dat`: 29 for
 /// the close fighters, Ballista 14, Catapult 13, Archer 15, Axethrower 16).
 const UD_MISSILE: (usize, usize) = (2 + 4426, 1);
+/// What a right-click on a target orders, one byte for each of the first 58 unit types only
+/// (read 2026-12-06 from a converted map: 1 for the fighters, 2 for the Critter, 5 for the
+/// Dwarves and the Sappers).
+const UD_RIGHT_CLICK: (usize, usize) = (2 + 4866, 1);
+const RIGHT_CLICK_UNITS: u8 = 58;
+/// What a unit may attack, one byte per unit (read the same day: 1 for the ground fighters, 7
+/// for the Berserker and the Daemon, 0 for the Critter).
+const UD_CAN_TARGET: (usize, usize) = (2 + 5144, 1);
+/// A unit's flags, four bytes per unit. Every fighter read that day carries `FLAG_CAN_ATTACK`
+/// (Grunt, Ogre, Skeleton, Attack Peon, Berserker, Uther); the Critter does not.
+const UD_FLAGS: (usize, usize) = (2 + 5254, 4);
+const FLAG_CAN_ATTACK: u32 = 0x0008_0000;
+
+/// Warcraft II's Grunt and Critter.
+pub const W2_GRUNT: u8 = 1;
+pub const W2_CRITTER: u8 = 57;
 
 /// Warcraft I's Human Catapult and Warcraft II's two siege engines.
 pub const W1_HUMAN_CATAPULT: u8 = 4;
@@ -173,6 +189,29 @@ impl UnitData<'_> {
     /// unit). Checked on the stock data: Town Hall 4 x 4, Farm 2 x 2, Barracks 3 x 3, Footman 1 x 1.
     pub fn size(&self, unit: u8) -> (usize, usize) {
         let o = 2 + 2446 + unit as usize * 4;
+        let word = |o: usize| u16::from_le_bytes([self.0[o], self.0[o + 1]]) as usize;
+        (word(o), word(o + 2))
+    }
+
+    /// Gives a unit another ground: how many cells it covers, and the box drawn round it when it
+    /// is picked (the list of pairs right after the sizes, in classic pixels: the stock ones
+    /// are a cell's 32 times the cells, less one). Marks the section "use these". Returns the
+    /// size it had.
+    pub fn set_size(&mut self, unit: u8, (w, h): (usize, usize)) -> (usize, usize) {
+        let before = self.size(unit);
+        self.0[0] = 0;
+        self.0[1] = 0;
+        let o = 2 + 2446 + unit as usize * 4;
+        let b = 2 + 2886 + unit as usize * 4;
+        for (at, value) in [(o, w), (o + 2, h), (b, w * 32 - 1), (b + 2, h * 32 - 1)] {
+            self.0[at..at + 2].copy_from_slice(&(value as u16).to_le_bytes());
+        }
+        before
+    }
+
+    /// The box drawn round a picked unit, in classic pixels.
+    pub fn box_size(&self, unit: u8) -> (usize, usize) {
+        let o = 2 + 2886 + unit as usize * 4;
         let word = |o: usize| u16::from_le_bytes([self.0[o], self.0[o + 1]]) as usize;
         (word(o), word(o + 2))
     }
@@ -253,6 +292,46 @@ impl UnitData<'_> {
         }
         before
     }
+
+    /// A trial (2026-12-06). Gives `unit` what the fighter `like` has and a Critter lacks: what
+    /// it may attack, what a right-click orders, the two reaction ranges, the "can attack"
+    /// flag, and sight where it was shorter. Its hit points, armor and damage are not touched.
+    /// Returns what "can target", the right-click order and the flags were before, or `None`
+    /// (and changes nothing) for a unit past the right-click list.
+    ///
+    /// Whether the game then lets a Critter fight, or goes on treating it as an animal that
+    /// wanders, is what the trial is for.
+    pub fn make_fighter(&mut self, unit: u8, like: u8) -> Option<(u32, u32, u32)> {
+        if unit >= RIGHT_CLICK_UNITS || like >= RIGHT_CLICK_UNITS {
+            return None;
+        }
+        let before = (self.get(UD_CAN_TARGET, unit), self.get(UD_RIGHT_CLICK, unit), self.get(UD_FLAGS, unit));
+        self.0[0] = 0;
+        self.0[1] = 0;
+        for field in [UD_CAN_TARGET, UD_RIGHT_CLICK, UD_REACT_COMPUTER, UD_REACT_PLAYER] {
+            let value = self.get(field, like);
+            self.put(field, unit, value);
+        }
+        let sight = self.get(UD_SIGHT, like);
+        if self.get(UD_SIGHT, unit) < sight {
+            self.put(UD_SIGHT, unit, sight);
+        }
+        let flags = before.2 | (self.get(UD_FLAGS, like) & FLAG_CAN_ATTACK);
+        self.put(UD_FLAGS, unit, flags);
+        Some(before)
+    }
+
+    /// What `unit` may attack, what a right-click orders (0 past that list), its two reaction
+    /// ranges (computer's, player's) and whether it has the "can attack" flag.
+    pub fn fighting(&self, unit: u8) -> (u32, u32, u32, u32, bool) {
+        (
+            self.get(UD_CAN_TARGET, unit),
+            if unit < RIGHT_CLICK_UNITS { self.get(UD_RIGHT_CLICK, unit) } else { 0 },
+            self.get(UD_REACT_COMPUTER, unit),
+            self.get(UD_REACT_PLAYER, unit),
+            self.get(UD_FLAGS, unit) & FLAG_CAN_ATTACK != 0,
+        )
+    }
 }
 
 pub fn stand_in(w1_kind: u8) -> Option<(u8, &'static str, bool)> {
@@ -309,6 +388,21 @@ mod tests {
     use super::*;
     use crate::level::Stats;
 
+    #[test]
+    fn a_building_gets_another_ground_and_the_box_that_goes_with_it() {
+        let mut bytes = section();
+        let mut data = UnitData(&mut bytes);
+        // the stock Town Hall: 4 x 4 cells
+        data.0[2 + 2446 + 74 * 4] = 4;
+        data.0[2 + 2446 + 74 * 4 + 2] = 4;
+        data.0[0] = 1;
+        assert_eq!(data.set_size(74, (3, 3)), (4, 4));
+        assert_eq!((data.size(74), data.box_size(74)), ((3, 3), (95, 95)));
+        // the neighbours in both lists are left alone, and the section says "use these"
+        assert_eq!((data.size(73), data.size(75), data.box_size(73), data.box_size(75)), ((0, 0), (0, 0), (0, 0), (0, 0)));
+        assert_eq!(&data.0[..2], &[0, 0]);
+    }
+
     /// A unit data section with nothing in it but the stock Footman's numbers that `check_stock`
     /// looks for, and the two siege engines' shots.
     fn section() -> Vec<u8> {
@@ -362,6 +456,39 @@ mod tests {
         assert_eq!(data.get(UD_MISSILE, 8), 15);
         assert_eq!(stock_catapult_shot(&section()[2..]), Some(13));
         assert_eq!(stock_catapult_shot(&[0u8; 10]), None);
+    }
+
+    #[test]
+    fn a_critter_gets_what_a_fighter_has_and_keeps_its_own_numbers() {
+        let mut bytes = section();
+        let mut data = UnitData(&mut bytes);
+        // the stock Grunt and Critter, as read from a converted map
+        for (field, grunt, critter) in [
+            (UD_CAN_TARGET, 1, 0),
+            (UD_RIGHT_CLICK, 1, 2),
+            (UD_REACT_COMPUTER, 6, 20),
+            (UD_REACT_PLAYER, 4, 10),
+            (UD_SIGHT, 4, 2),
+            (UD_FLAGS, 0x0808_0001, 0x0800_0011),
+            (UD_HIT_POINTS, 60, 150),
+        ] {
+            data.put(field, W2_GRUNT, grunt);
+            data.put(field, W2_CRITTER, critter);
+        }
+        data.0[0] = 1;
+        assert_eq!(data.fighting(W2_CRITTER), (0, 2, 20, 10, false));
+        assert_eq!(data.make_fighter(W2_CRITTER, W2_GRUNT), Some((0, 2, 0x0800_0011)));
+        assert_eq!(data.fighting(W2_CRITTER), (1, 1, 6, 4, true));
+        // its other flags stay, and so do its hit points; sight is raised
+        assert_eq!(data.get(UD_FLAGS, W2_CRITTER), 0x0808_0011);
+        assert_eq!((data.get(UD_HIT_POINTS, W2_CRITTER), data.get(UD_SIGHT, W2_CRITTER)), (150, 4));
+        // the Grunt is as it was, and the section says "use these"
+        assert_eq!(data.fighting(W2_GRUNT), (1, 1, 6, 4, true));
+        assert_eq!(&bytes[..2], &[0, 0]);
+        // a unit past the right-click list is refused and left alone
+        let mut data = UnitData(&mut bytes);
+        assert_eq!(data.make_fighter(74, W2_GRUNT), None);
+        assert_eq!(data.fighting(74), (0, 0, 0, 0, false));
     }
 
     #[test]

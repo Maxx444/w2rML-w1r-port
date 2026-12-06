@@ -76,18 +76,43 @@ fn nearest(palette: &[u8], allowed: &[bool; 256], p: [u8; 4]) -> u8 {
     best.1
 }
 
+/// The four sheets of Warcraft II's that hold the pictures, as paths under its data folder,
+/// with forward strokes: for each kind of graphics the faces and the player's-colour masks.
+pub const SHEETS: [(&str, &str); 4] = [
+    ("hd", "Art/hd/HUD/Portrait-face.png"),
+    ("hd", "Art/hd/HUD/Portrait-mask.png"),
+    ("classic", "Art/classic/HUD/Portrait-face.png"),
+    ("classic", "Art/classic/HUD/Portrait-mask.png"),
+];
+
+/// The names of the units whose pictures are put in, for a log or a stamp.
+pub fn names() -> Vec<&'static str> {
+    CARDS.iter().map(|card| card.name).collect()
+}
+
 /// Writes the four sheets into `out\Art\...` and says what went where.
 pub fn build(root: &Path, w2_data: &Path, out: Option<PathBuf>) -> Result<(), AnyError> {
     let out = out.unwrap_or_else(|| PathBuf::from("out").join("icons"));
+    println!("wrote {}", out.display());
+    make(root, w2_data, |sheet| sheet.split('/').fold(out.clone(), |path, part| path.join(part)))?;
+    for card in CARDS {
+        println!("  {:<17} Warcraft I picture {} in the place of Warcraft II's picture {}", card.name, card.w1_portrait, card.w2_icon);
+    }
+    println!("  next       w1r-port install --copy <test copy> icons");
+    Ok(())
+}
+
+/// Makes the four sheets (`SHEETS`) from the game's own in `w2_data` and writes each where
+/// `place` says, given the sheet's path under the game's data folder.
+pub fn make(root: &Path, w2_data: &Path, place: impl Fn(&str) -> PathBuf) -> Result<(), AnyError> {
     let ours = root.join("data").join("hd").join("portrait");
     let faces = atlas::Atlas::read(&ours.join("Portrait-face.json"))?;
     let masks = atlas::Atlas::read(&ours.join("Portrait-mask.json"))?;
-    println!("wrote {}", out.display());
 
     let mut no_mask_place: Vec<&str> = Vec::new();
     for kind in ["hd", "classic"] {
         let theirs = w2_data.join("Art").join(kind).join("HUD");
-        let to = out.join("Art").join(kind).join("HUD");
+        let to = |file: &str| place(&format!("Art/{kind}/HUD/{file}"));
         let face_frames = atlas::read_frames(&theirs.join("Portrait-face.json"))?;
         let mask_frames = atlas::read_frames(&theirs.join("Portrait-mask.json"))?;
         let mut mask_sheet = Rgba::read_png(&theirs.join("Portrait-mask.png"))?;
@@ -143,20 +168,16 @@ pub fn build(root: &Path, w2_data: &Path, out: Option<PathBuf>) -> Result<(), An
             }
         }
         if let Some(sheet) = hd_sheet {
-            sheet.write_png_fast(&to.join("Portrait-face.png"))?;
+            sheet.write_png_fast(&to("Portrait-face.png"))?;
         }
         if let Some(sheet) = classic_sheet {
-            sheet.write_png(&to.join("Portrait-face.png"))?;
+            sheet.write_png(&to("Portrait-face.png"))?;
         }
-        mask_sheet.write_gray_png(&to.join("Portrait-mask.png"))?;
+        mask_sheet.write_gray_png(&to("Portrait-mask.png"))?;
         println!("  {kind:<8} {placed} pictures and {masked} masks put into copies of Warcraft II's Portrait-face and Portrait-mask");
-    }
-    for card in CARDS {
-        println!("  {:<17} Warcraft I picture {} in the place of Warcraft II's picture {}", card.name, card.w1_portrait, card.w2_icon);
     }
     if !no_mask_place.is_empty() {
         println!("  no place for a player's-colour mask in Warcraft II's sheet (the picture keeps its own colours): {}", no_mask_place.join(", "));
     }
-    println!("  next       w1r-port install --copy <test copy> icons");
     Ok(())
 }

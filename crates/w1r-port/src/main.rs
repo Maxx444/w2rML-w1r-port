@@ -4,6 +4,7 @@ mod logs;
 mod pngbench;
 mod unitart;
 mod unitscript;
+mod unitsheets;
 
 use clap::{Parser, Subcommand};
 use std::collections::BTreeMap;
@@ -192,6 +193,11 @@ enum Command {
         /// Leave Warcraft II's own unit numbers in the map instead of writing Warcraft I's
         #[arg(long)]
         stock_units: bool,
+        /// A trial: where the Critter stands in for a Warcraft I creature that fights (Spider,
+        /// Slime, Scorpion), give it in this map's unit data what a Grunt has and it lacks, so
+        /// that it may attack
+        #[arg(long)]
+        fighting_critter: bool,
     },
     /// Write every level of the game as a Warcraft II map, into out\maps. A custom map with
     /// several possible starts gives one map per start
@@ -202,6 +208,25 @@ enum Command {
         /// Leave Warcraft II's own unit numbers in the maps instead of writing Warcraft I's
         #[arg(long)]
         stock_units: bool,
+    },
+    /// Build Warcraft II's own sheets of units with Warcraft I's units in them, for the port's
+    /// plugin to hand the game on the port's maps in single player. Run once, and again after
+    /// either game or the port has changed. Built from your own two games; nothing is shipped
+    UnitSheets {
+        /// Only this unit (footman, grunt, peasant, peon, hcatapult, catapult, knight, archer,
+        /// raider, spearman); without it, every one of them
+        #[arg(long)]
+        only: Option<String>,
+        /// Warcraft II Remastered, for its sheets of units and its unit script
+        #[arg(long, default_value = r"C:\Program Files (x86)\Warcraft II Remastered")]
+        w2: PathBuf,
+        /// The Mod Loader's folder (default: W2R_ROOT, else Saved Games\Warcraft2Remastered\w2r)
+        #[arg(long)]
+        root: Option<PathBuf>,
+        /// Folder to write into (default: the plugin's data folder with the loader,
+        /// plugins\w1r-port\data\units)
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     /// A trial: write one Warcraft I unit's art as a Mod Loader extension folder, into out\ext.
     /// It takes the place of its Warcraft II counterpart unless --new-slot is given
@@ -954,7 +979,7 @@ fn make_all(root: &Path, w2: &Path, stock_units: bool) -> Result<(), Box<dyn std
             }
         };
         for variant in 0..starts {
-            let made = source_from_level(root, &name, variant).and_then(|source| make_pud(root, source, None, w2, None, stock_units));
+            let made = source_from_level(root, &name, variant).and_then(|source| make_pud(root, source, None, w2, None, stock_units, false));
             match made {
                 Ok(()) => written += 1,
                 Err(e) => failed.push(format!("{name}, start {}: {e}", variant + 1)),
@@ -1083,6 +1108,7 @@ fn make_pud(
     w2: &Path,
     out: Option<PathBuf>,
     stock_units: bool,
+    fighting_critter: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (level_name, tileset_name) = (source.name.as_str(), source.tileset_name);
     let numbers = Numbers::load(root)?;
@@ -1299,8 +1325,19 @@ fn make_pud(
     let mut stock_units_data = map.get(b"UDTA").ok_or("the borrowed map has no unit data")?.to_vec();
     let stock_sizes = pud::UnitData(&mut stock_units_data);
     stock_sizes.check_stock()?;
+    // A building that is Warcraft I's own in Warcraft II (not one standing in for another) keeps
+    // Warcraft I's ground: the Town Hall 3 x 3 where Warcraft II's is 4 x 4, the Blacksmith 2 x 2
+    // where Warcraft II's is 3 x 3 (Maxx444, 2026-12-06). The map's own unit data says so, further
+    // down; with `--stock-units` nothing is changed and the stand-in's size stands.
+    let own_ground: BTreeMap<u8, (usize, usize)> = (32..52u8)
+        .filter(|_| !stock_units)
+        .filter_map(|kind| match pud::stand_in(kind) {
+            Some((w2_unit, _, true)) if stock_sizes.size(w2_unit) != footprint(kind) => Some((w2_unit, footprint(kind))),
+            _ => None,
+        })
+        .collect();
     let w2_size = |w2_unit: u8| {
-        let (w, h) = stock_sizes.size(w2_unit);
+        let (w, h) = own_ground.get(&w2_unit).copied().unwrap_or_else(|| stock_sizes.size(w2_unit));
         (w.max(1), h.max(1))
     };
     let mut built_on = vec![false; cells];
@@ -1540,6 +1577,34 @@ fn make_pud(
                 } else {
                     format!("{name:<17} hit points {hp} -> {}", s.hit_points)
                 });
+            }
+        }
+        for (&w2_unit, &ground) in &own_ground {
+            let before = data.set_size(w2_unit, ground);
+            let name = (32..52u8).filter_map(pud::stand_in).find(|s| s.0 == w2_unit).map_or("", |s| s.1);
+            unit_changes.push(format!("{name:<17} ground {} x {} -> {} x {} (Warcraft I's)", before.0, before.1, ground.0, ground.1));
+        }
+        // A trial (2026-12-06, on Maxx444's word): Warcraft II's Critter cannot attack, while the
+        // Warcraft I creatures it stands in for do. Only where such a creature is on this map.
+        if fighting_critter {
+            let fights = |kind: u8| stats(kind).is_some_and(|s| s.basic_damage > 0 || s.piercing_damage > 0);
+            match chosen.get(&pud::W2_CRITTER) {
+                Some(&kind) if on_map(kind) && fights(kind) => {
+                    let (target, click, react_computer, react_player, attack) = data.fighting(pud::W2_CRITTER);
+                    if data.make_fighter(pud::W2_CRITTER, pud::W2_GRUNT).is_some() {
+                        let now = data.fighting(pud::W2_CRITTER);
+                        unit_changes.push(format!(
+                            "Critter           made a fighter as the Grunt is (--fighting-critter): may attack {target} -> {}, right-click order {click} -> {}, reaction ranges {react_computer} and {react_player} -> {} and {}, the \"can attack\" flag {} -> {}",
+                            now.0,
+                            now.1,
+                            now.2,
+                            now.3,
+                            if attack { "set" } else { "not set" },
+                            if now.4 { "set" } else { "not set" }
+                        ));
+                    }
+                }
+                _ => unit_changes.push("Critter           left as it is (--fighting-critter): no Warcraft I creature that fights stands as a Critter on this map".to_string()),
             }
         }
         map.set(b"UDTA", udta);
@@ -1832,13 +1897,17 @@ fn main() {
         Command::Units => units(&root),
         Command::Tileset { name, slot, w2, out } => tileset(&root, &name, slot.as_deref(), &w2, out),
         Command::Save { file } => save_info(&root, &file),
-        Command::Pud { level, variant, slot, w2, out, stock_units } => {
+        Command::Pud { level, variant, slot, w2, out, stock_units, fighting_critter } => {
             let is_save = Path::new(&level).extension().is_some_and(|x| x.eq_ignore_ascii_case("sav"));
             let source = if is_save { source_from_save(&root, Path::new(&level)) } else { source_from_level(&root, &level, variant) };
-            source.and_then(|source| make_pud(&root, source, slot.as_deref(), &w2, out, stock_units))
+            source.and_then(|source| make_pud(&root, source, slot.as_deref(), &w2, out, stock_units, fighting_critter))
         }
         Command::All { w2, stock_units } => make_all(&root, &w2, stock_units),
         Command::Unit { name, new_slot, w2, out } => unitart::build(&root, &w2_data_dir(&w2), &name, new_slot, out),
+        Command::UnitSheets { only, w2, root: loader, out } => match out.map(Ok).unwrap_or_else(|| logs::root(loader).map(|r| unitsheets::default_out(&r))) {
+            Ok(out) => unitsheets::build(&root, &w2_data_dir(&w2), only.as_deref(), &out),
+            Err(e) => Err(e),
+        },
         Command::Icons { w2, out } => icons::build(&root, &w2_data_dir(&w2), out),
         Command::Pngbench { file, times, high } => pngbench::run(&file, times, high),
         Command::Install { copy, tilesets } => install(&copy, &tilesets),

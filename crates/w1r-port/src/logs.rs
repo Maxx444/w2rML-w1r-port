@@ -1,9 +1,14 @@
 //! Collects what a sitting of the game left behind, for reading afterwards.
 //!
-//! The port's plugin writes its own files into its data folder under the Mod Loader's root, and
-//! a few lines into the loader's log. `w1r-port logs` copies the plugin's files and picks the
-//! plugin's lines out of the loader's log into one dated folder under `out\logs`, with a short
-//! summary on top. It only reads the loader's folders and changes nothing there.
+//! Since version 0.2.3 the port's plugin writes into a folder of its own in the Mod Loader's
+//! `logs` folder (`logs\w1r-port`): a log for each launch of the game, named by its time
+//! (`2026-12-06_00-01.log`), the launch's list of file reads beside it (`..._reads.log`), and a
+//! file for each match (`match_<time>_<map>.log`). Past 10 MB a file goes on in `..._2.log`.
+//! Before 0.2.3 it wrote into its data folder (`log.txt`, `probe.txt`, `reads.txt`). It also
+//! writes a line or two into the loader's own log. `w1r-port logs` copies the files of the
+//! latest launches and of the matches since, and picks the plugin's lines out of the loader's
+//! log, into one dated folder under `out\logs`, with a short summary on top. It only reads the
+//! loader's folders and changes nothing there.
 //!
 //! In everything it copies, the name of the Windows user in folder paths (`Users\<name>`) is
 //! replaced by `<user>`, so that the folder can be handed to somebody else as it is.
@@ -17,8 +22,12 @@ type AnyError = Box<dyn std::error::Error>;
 
 /// The plugin's id: its folder under the loader's `plugins`, and the source of its log lines.
 const PLUGIN: &str = "w1r-port";
-/// What the plugin writes into its data folder.
-const OWN_FILES: [&str; 4] = ["log.txt", "log-previous.txt", "probe.txt", "reads.txt"];
+/// What versions of the plugin before 0.2.3 wrote into its data folder, where it stays. These
+/// are collected only while the plugin's log folder has no launch log yet.
+const OLD_FILES: [&str; 4] = ["log.txt", "log-previous.txt", "probe.txt", "reads.txt"];
+/// How a match file's name begins, and how the name of a launch's list of file reads ends.
+const MATCH: &str = "match_";
+const READS: &str = "_reads";
 /// The loader's log, the older part first.
 const LOADER_LOGS: [&str; 2] = ["w2r.1.log", "w2r.log"];
 /// Stands in for the Windows user's name.
@@ -80,6 +89,68 @@ pub fn scrub(text: &str, names: &[String]) -> String {
         }
     }
     out
+}
+
+/// Whether a text has the shape of a time in a file's name: `2026-12-06_00-01`, or with the
+/// seconds `2026-12-06_00-01-37`.
+fn is_stamp(text: &str) -> bool {
+    const SHAPE: &[u8] = b"dddd-dd-dd_dd-dd-dd";
+    (text.len() == 16 || text.len() == 19) && text.bytes().zip(SHAPE).all(|(byte, shape)| if *shape == b'd' { byte.is_ascii_digit() } else { byte == *shape })
+}
+
+/// The launch's time in the name of one of the plugin's launch files: the launch's log
+/// (`2026-12-06_00-01.log`), a later part of it (`..._2.log`) or its list of file reads
+/// (`..._reads.log`). None for any other name.
+pub fn launch_stamp(name: &str) -> Option<&str> {
+    let stem = name.strip_suffix(".log")?;
+    [19, 16].into_iter().filter_map(|length| stem.split_at_checked(length)).find_map(|(stamp, rest)| {
+        let known_rest = rest.is_empty() || rest == READS || rest.strip_prefix('_').is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+        (is_stamp(stamp) && known_rest).then_some(stamp)
+    })
+}
+
+/// The time a match began, from its file's name: `match_2026-12-06_00-10-54_<map>.log`.
+pub fn match_stamp(name: &str) -> Option<&str> {
+    let stamp = name.strip_suffix(".log")?.strip_prefix(MATCH)?.get(..19)?;
+    is_stamp(stamp).then_some(stamp)
+}
+
+/// Of the names in the plugin's log folder, those to collect, in the order of their names: the
+/// files of the latest `most` launches (0 takes all) and the files of the matches begun since
+/// the oldest of those launches. Without any launch log, every match file.
+pub fn chosen(names: &[String], most: usize) -> Vec<String> {
+    let mut launches: Vec<&str> = names.iter().filter_map(|name| launch_stamp(name)).collect();
+    launches.sort_unstable();
+    launches.dedup();
+    if most > 0 && launches.len() > most {
+        launches.drain(..launches.len() - most);
+    }
+    let oldest = launches.first().copied().unwrap_or("");
+    let mut chosen: Vec<String> = names
+        .iter()
+        .filter(|name| launch_stamp(name).is_some_and(|stamp| launches.contains(&stamp)) || match_stamp(name).is_some_and(|stamp| stamp >= oldest))
+        .cloned()
+        .collect();
+    chosen.sort_unstable();
+    chosen
+}
+
+/// The files of the latest launch among the chosen: its log's parts in their order, and its
+/// list of file reads.
+pub fn latest_launch(chosen: &[String]) -> (Vec<&str>, Option<&str>) {
+    let Some(latest) = chosen.iter().filter_map(|name| launch_stamp(name)).max() else { return (Vec::new(), None) };
+    let of_it = || chosen.iter().map(String::as_str).filter(move |name| launch_stamp(name) == Some(latest));
+    let reads = of_it().find(|name| name.ends_with("_reads.log"));
+    let mut parts: Vec<&str> = of_it().filter(|name| !name.ends_with("_reads.log")).collect();
+    // the first part has the shortest name; the later ones go by their number
+    parts.sort_by_key(|name| (name.len(), *name));
+    (parts, reads)
+}
+
+/// The names of the files in a folder; none if the folder is not there.
+fn file_names(folder: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+    entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())).filter_map(|entry| entry.file_name().into_string().ok()).collect()
 }
 
 /// One line of the loader's log: `[07:56:05.068] INFO  host: text`.
@@ -241,11 +312,27 @@ pub fn run(told_root: Option<PathBuf>, out: Option<PathBuf>, runs: usize) -> Res
     let data = plugin.join("data");
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
 
-    let own: Vec<(&str, Option<String>)> = OWN_FILES.iter().map(|name| (*name, read_text(&data.join(name)))).collect();
+    let logs = root.join("logs");
+    let own_folder = logs.join(PLUGIN);
+    let listed = file_names(&own_folder);
+    let picked_names = chosen(&listed, runs);
+    let has_launch = picked_names.iter().any(|name| launch_stamp(name).is_some());
+    // what an older version left in the data folder is taken only while there is no launch log
+    let old = OLD_FILES.iter().filter(|_| !has_launch).map(|name| (name.to_string(), data.join(name)));
+    let own: Vec<(String, PathBuf, Option<String>)> = picked_names
+        .iter()
+        .map(|name| (name.clone(), own_folder.join(name)))
+        .chain(old)
+        .map(|(name, path)| {
+            let text = read_text(&path);
+            (name, path, text)
+        })
+        .filter(|(_, _, text)| text.is_some())
+        .collect();
     let mut loader_log = String::new();
     let mut loader_read = Vec::new();
     for name in LOADER_LOGS {
-        if let Some(text) = read_text(&root.join("logs").join(name)) {
+        if let Some(text) = read_text(&logs.join(name)) {
             loader_log.push_str(&text);
             if !loader_log.ends_with('\n') {
                 loader_log.push('\n');
@@ -263,12 +350,20 @@ pub fn run(told_root: Option<PathBuf>, out: Option<PathBuf>, runs: usize) -> Res
         (true, None) => writeln!(summary, "The plugin: its folder is there, but its plugin.json could not be read.")?,
         (false, _) => writeln!(summary, "The plugin: not installed (the loader has no plugins\\{PLUGIN} folder).")?,
     }
-    writeln!(summary, "\nIts own files (plugins\\{PLUGIN}\\data):")?;
-    for (name, text) in &own {
-        match text {
-            Some(text) => writeln!(summary, "  {name:<17} {} bytes, {}", text.len(), written(&data.join(name)))?,
-            None => writeln!(summary, "  {name:<17} not there")?,
-        }
+    let which = if runs == 0 { "every launch".to_string() } else { format!("the latest {runs} launch(es)") };
+    writeln!(summary, "\nIts own files (from logs\\{PLUGIN}: {which} and the matches since; those marked so are from plugins\\{PLUGIN}\\data):")?;
+    for (name, path, text) in &own {
+        let from = if path.starts_with(&data) { ", from the data folder" } else { "" };
+        writeln!(summary, "  {name:<48} {} bytes, {}{from}", text.as_ref().map_or(0, String::len), written(path))?;
+    }
+    if own.is_empty() {
+        writeln!(summary, "  none")?;
+    }
+    if listed.len() > picked_names.len() {
+        writeln!(summary, "  {} other file(s) in logs\\{PLUGIN} were left there (older launches and their matches; --runs 0 takes all).", listed.len() - picked_names.len())?;
+    }
+    if !has_launch {
+        writeln!(summary, "  No launch log: the plugin is older than 0.2.3, has not run, or its \"Debug Log\" switch is off (its card in the plugin manager).")?;
     }
     writeln!(summary, "\nThe loader's log ({}):", if loader_read.is_empty() { "not there".to_string() } else { loader_read.join(", ") })?;
     if picked.is_empty() {
@@ -278,22 +373,25 @@ pub fn run(told_root: Option<PathBuf>, out: Option<PathBuf>, runs: usize) -> Res
         let ours: usize = picked.iter().map(|run| run.ours).sum();
         writeln!(summary, "  {lines} lines kept from {} run(s) of the game, {ours} of them about the plugin: see loader-log.txt.", picked.len())?;
     }
-    let own_log = own.iter().find(|(name, _)| *name == "log.txt").and_then(|(_, text)| text.as_deref());
-    if let Some(log) = own_log {
-        let warned = warnings(log);
-        writeln!(summary, "\nWarnings in the plugin's last run{}", if warned.is_empty() { ": none." } else { ":" })?;
+    let text_of = |wanted: &str| own.iter().find(|(name, _, _)| name == wanted).and_then(|(_, _, text)| text.as_deref());
+    // the latest launch's log, all its parts; else the log an older version left
+    let (log_parts, reads_name) = latest_launch(&picked_names);
+    let own_log: Vec<&str> = if has_launch { log_parts.iter().filter_map(|name| text_of(name)).collect() } else { text_of("log.txt").into_iter().collect() };
+    if !own_log.is_empty() {
+        let warned: Vec<&str> = own_log.iter().flat_map(|log| warnings(log)).collect();
+        writeln!(summary, "\nWarnings in the plugin's latest launch{}", if warned.is_empty() { ": none." } else { ":" })?;
         for line in warned {
             writeln!(summary, "  {}", scrub(line, &names))?;
         }
     }
-    let reads = own.iter().find(|(name, _)| *name == "reads.txt").and_then(|(_, text)| text.as_deref());
+    let reads = if has_launch { reads_name.and_then(text_of) } else { text_of("reads.txt") };
     match reads.map(answers_block) {
         Some(Some(block)) => writeln!(summary, "\n{}", scrub(block, &names))?,
-        Some(None) => writeln!(summary, "\nreads.txt has no answers block at its top, so this version of the plugin did not write it.")?,
-        None => writeln!(summary, "\nreads.txt is not there: the watcher has not been on (\"Watch File Reads\" on the options screen).")?,
+        Some(None) => writeln!(summary, "\nThe list of file reads has no answers block at its top, so this version of the plugin did not write it.")?,
+        None => writeln!(summary, "\nNo list of file reads in the latest launch: the watcher has not been on (\"Watch File Reads\" on the options screen, with \"Debug Log\" on the plugin's card on).")?,
     }
 
-    let found_any = own.iter().any(|(_, text)| text.is_some()) || !picked.is_empty();
+    let found_any = !own.is_empty() || !picked.is_empty();
     if !found_any {
         print!("{summary}");
         let next = if plugin.is_dir() { "Start the game once and run this again." } else { "Install the plugin, start the game once, and run this again." };
@@ -303,7 +401,7 @@ pub fn run(told_root: Option<PathBuf>, out: Option<PathBuf>, runs: usize) -> Res
 
     let folder = out.unwrap_or_else(|| Path::new("out").join("logs").join(stamp(now)));
     fs::create_dir_all(&folder)?;
-    for (name, text) in &own {
+    for (name, _, text) in &own {
         if let Some(text) = text {
             fs::write(folder.join(name), scrub(text, &names))?;
         }
@@ -401,6 +499,55 @@ mod tests {
         assert_eq!(answers_block(reads), Some("Answers first (worked out from the list below):\n- one\n    while loading: 3 files"));
         assert_eq!(answers_block("Answers first:\n- all there is"), Some("Answers first:\n- all there is"));
         assert_eq!(answers_block("an older file\nSFileOpen\t1\n"), None);
+    }
+
+    #[test]
+    fn the_plugins_files_are_known_by_their_names() {
+        assert_eq!(launch_stamp("2026-12-06_00-01.log"), Some("2026-12-06_00-01"));
+        assert_eq!(launch_stamp("2026-12-06_00-01_2.log"), Some("2026-12-06_00-01"));
+        assert_eq!(launch_stamp("2026-12-06_00-01_reads.log"), Some("2026-12-06_00-01"));
+        assert_eq!(launch_stamp("2026-12-06_00-01-37.log"), Some("2026-12-06_00-01-37"));
+        assert_eq!(match_stamp("match_2026-12-06_00-10-54_Garden_of_war_BNE.log"), Some("2026-12-06_00-10-54"));
+        assert_eq!(match_stamp("match_2026-12-06_00-10-54_Garden_of_war_BNE_2.log"), Some("2026-12-06_00-10-54"));
+        for other in ["w2r.log", "notes.txt", "2026-12-06_00-01.txt", "2026-12-06_00-01_x.log", "2026-12-06.log", "match_.log", "match_2026-12-06_00-10_x.log", "log.txt"] {
+            assert_eq!((launch_stamp(other), match_stamp(other)), (None, None), "{other}");
+        }
+        assert_eq!(launch_stamp("match_2026-12-06_00-10-54_x.log"), None);
+        assert!(LOADER_LOGS.iter().all(|name| launch_stamp(name).is_none() && !OLD_FILES.contains(name)));
+    }
+
+    #[test]
+    fn the_latest_launches_are_chosen_with_the_matches_since() {
+        let names: Vec<String> = [
+            "2026-12-04_20-00.log",
+            "match_2026-12-04_20-10-00_Old.log",
+            "2026-12-05_22-06.log",
+            "2026-12-05_22-06_reads.log",
+            "match_2026-12-05_22-30-10_A.log",
+            "2026-12-06_00-01.log",
+            "2026-12-06_00-01_2.log",
+            "2026-12-06_00-01_10.log",
+            "2026-12-06_00-01_reads.log",
+            "match_2026-12-06_00-10-54_B.log",
+            "match_2026-12-06_00-10-54_B_2.log",
+            "notes.txt",
+        ]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+        let two = chosen(&names, 2);
+        assert_eq!(two.len(), 9, "{two:?}");
+        assert!(two.iter().all(|name| !name.contains("2026-12-04") && name != "notes.txt"));
+        let one = chosen(&names, 1);
+        assert_eq!(one, ["2026-12-06_00-01.log", "2026-12-06_00-01_10.log", "2026-12-06_00-01_2.log", "2026-12-06_00-01_reads.log", "match_2026-12-06_00-10-54_B.log", "match_2026-12-06_00-10-54_B_2.log"]);
+        assert_eq!(chosen(&names, 0).len(), 11, "everything but the file that is not the plugin's");
+        // the latest launch's log in the order of its parts, and its list of file reads
+        assert_eq!(latest_launch(&two), (vec!["2026-12-06_00-01.log", "2026-12-06_00-01_2.log", "2026-12-06_00-01_10.log"], Some("2026-12-06_00-01_reads.log")));
+        // match files alone are all taken, and nothing gives nothing
+        let only: Vec<String> = vec!["match_2026-12-06_00-10-54_B.log".to_string(), "x.log".to_string()];
+        assert_eq!(chosen(&only, 2), ["match_2026-12-06_00-10-54_B.log"]);
+        assert_eq!(latest_launch(&only), (Vec::<&str>::new(), None));
+        assert!(chosen(&[], 2).is_empty());
     }
 
     #[test]

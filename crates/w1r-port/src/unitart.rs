@@ -26,12 +26,25 @@ type AnyError = Box<dyn std::error::Error>;
 /// HD pixels per pixel of the old sprite, in Warcraft I Remastered's unit sheets.
 const W1_HD_PER_PIXEL: f64 = 16.0;
 /// The same Warcraft I pixel in Warcraft II Remastered's HD pixels (a 16-pixel cell is 216).
-const W2_HD_PER_W1_PIXEL: f64 = 13.5;
+pub const W2_HD_PER_W1_PIXEL: f64 = 13.5;
 /// The square HD canvas Warcraft II Remastered uses for a unit whose old sprite is `pixels` wide:
 /// 6.75 HD pixels to one, plus 122 (608 for 72, 554 for the catapult's 64; read off the game's
 /// own HD sheets).
 fn w2_canvas(pixels: usize) -> usize {
     pixels * 27 / 4 + 122
+}
+
+/// The side of a unit's square HD canvas in Warcraft II Remastered, and how many of its HD
+/// pixels one Warcraft I pixel takes there.
+///
+/// The Skeleton is the one unit read so far whose HD frames are not at the usual measure
+/// (measured 2026-12-06 on the game's own sheet and old sprite): its old sprite is 56 pixels
+/// wide, which the rule above makes 500, but its HD canvas is 225 and its picture is about
+/// 3.3 HD pixels to one old pixel where a Grunt's is about 7. So it is kept at half the
+/// usual measure. Warcraft I's Skeleton is then drawn to that same measure, so that whatever
+/// the game does with its own Skeleton's frames it does with these.
+fn measure(unit: &UnitArt) -> (usize, f64) {
+    if unit.key == "skeleton" { (225, W2_HD_PER_W1_PIXEL / 2.0) } else { (w2_canvas(unit.w2_pixels), W2_HD_PER_W1_PIXEL) }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -89,6 +102,26 @@ pub const UNITS: &[UnitArt] = &[
     UnitArt { key: "raider", side: Side::Orc, w1_sprite: "data/art/unit/orc/knight", w1_sheet: "orc", w1_prefix: "orc/knight.grp/knight_", like: "Ogre", name: "Raider", w1_kind: 7, w2_slot: 7, w2_pixels: 72, voice: &[&OGRE_VOICE] },
     UnitArt { key: "spearman", side: Side::Orc, w1_sprite: "data/art/unit/orc/spear", w1_sheet: "orc", w1_prefix: "orc/spear.grp/spear_", like: "Troll Axethrower", name: "Spearman", w1_kind: 9, w2_slot: 9, w2_pixels: 72, voice: &[&TROLL_VOICE] },
 ];
+
+/// Units built only into the sheets the port's plugin hands the game (`unitsheets.rs`), not
+/// into an Arcade package: nothing about them has been tried there.
+///
+/// The Skeleton: Warcraft I has two, the one its levels place (type 27, `dskel`, no team
+/// colour) and the one a Necrolyte raises (type 26, `oskel`, with team colour). Warcraft II
+/// has one unit for both. The levels' own is used: it is the one on the port's maps.
+pub const SHEET_UNITS: &[UnitArt] = &[UnitArt {
+    key: "skeleton",
+    side: Side::Orc,
+    w1_sprite: "data/art/unit/monster/dskel",
+    w1_sheet: "special",
+    w1_prefix: "dskel.grp/dskel_",
+    like: "Skeleton",
+    name: "Skeleton",
+    w1_kind: 27,
+    w2_slot: 55,
+    w2_pixels: 56,
+    voice: &[],
+}];
 
 /// One of Warcraft II's voices: its folder under `Data\Gamesfx`, and its files. `what`, `yes`
 /// and `annoyed` are numbered from 1; `single` pairs a file with the kind of Warcraft I line
@@ -305,13 +338,86 @@ fn read_sheet(json: &Path) -> Result<Sheet, AnyError> {
 
 /// A converted frame: the shrunk picture and where its top-left corner goes on the Warcraft II
 /// canvas (already cut to what fits on it).
-struct Placed {
-    picture: Rgba,
-    at: (usize, usize),
+pub struct Placed {
+    pub picture: Rgba,
+    pub at: (usize, usize),
+}
+
+/// Warcraft I's HD sheets of one terrain (`units_forest_*` or `units_swamp_*`: its buildings
+/// and the Gold Mine are drawn afresh for each terrain), read once, for taking single frames
+/// to Warcraft II's canvases.
+pub struct Terrain {
+    sprites: Sheet,
+    masks: Sheet,
+}
+
+impl Terrain {
+    pub fn read(root: &Path, terrain: &str) -> Result<Terrain, AnyError> {
+        let sheets = root.join("data").join("hd").join("units");
+        Ok(Terrain {
+            sprites: read_sheet(&sheets.join(format!("units_{terrain}_sprites.json")))?,
+            masks: read_sheet(&sheets.join(format!("units_{terrain}_masks.json")))?,
+        })
+    }
+
+    fn old(root: &Path, sprite: &str, index: usize) -> Result<(OldSprite, String), AnyError> {
+        let old_path = root.join(format!("{sprite}.grp"));
+        let old = read_old_sprite(&std::fs::read(&old_path).map_err(|e| format!("{}: {e}", old_path.display()))?)?;
+        let mut parts = sprite.rsplit('/');
+        let (stem, folder) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        Ok((old, format!("{folder}/{stem}.grp/{stem}_{index}")))
+    }
+
+    /// The measure (Warcraft II HD pixels to one Warcraft I pixel) at which these frames, each
+    /// an old sprite's path and a frame's number, all stay inside a square canvas `canvas` wide
+    /// with the middle of their old canvas on its middle: the port's usual 13.5, or less for a
+    /// picture that reaches further from its middle than Warcraft II leaves room for.
+    pub fn measure_that_fits(&self, root: &Path, frames: &[(String, usize)], canvas: usize) -> Result<f64, AnyError> {
+        let mut furthest = 0f64;
+        for (sprite, index) in frames {
+            let (old, name) = Self::old(root, sprite, *index)?;
+            furthest = furthest.max(reach(&self.sprites, &name, &old, *index)?.ok_or_else(|| format!("frame {name} is missing or empty"))?);
+        }
+        // a pixel to spare on each side, for the rounding when the picture is placed
+        let room = canvas as f64 / 2.0 - 1.0;
+        Ok(if furthest * W2_HD_PER_W1_PIXEL / W1_HD_PER_PIXEL <= room { W2_HD_PER_W1_PIXEL } else { room / furthest * W1_HD_PER_PIXEL })
+    }
+
+    /// Frame `index` of the old sprite `sprite` (its path under the game's folder, without
+    /// `.grp`), at `per_w1_pixel` Warcraft II HD pixels to one of Warcraft I's, the middle of
+    /// its old canvas on the middle of a square Warcraft II canvas `canvas` wide: the picture,
+    /// its team-colour mask where Warcraft I has one, and whether the picture had to be cut at
+    /// the canvas's edge.
+    pub fn frame(&self, root: &Path, sprite: &str, index: usize, canvas: usize, per_w1_pixel: f64) -> Result<(Placed, Option<Placed>, bool), AnyError> {
+        let (old, name) = Self::old(root, sprite, index)?;
+        let measure = (canvas, per_w1_pixel);
+        let placed = place(&self.sprites, &name, &old, index, measure)?.ok_or_else(|| format!("frame {name} is missing or empty"))?;
+        let f = &self.sprites.frames[&name];
+        let scale = per_w1_pixel / W1_HD_PER_PIXEL;
+        let cut = placed.picture.width + 1 < (f.rect.w as f64 * scale) as usize || placed.picture.height + 1 < (f.rect.h as f64 * scale) as usize;
+        let mask = place(&self.masks, &format!("{name}_team"), &old, index, measure)?;
+        Ok((placed, mask, cut))
+    }
+}
+
+/// How far a frame's picture reaches from the middle of its old canvas, across or down, in
+/// Warcraft I HD pixels (the same reckoning as `place`).
+fn reach(sheet: &Sheet, name: &str, old: &OldSprite, index: usize) -> Result<Option<f64>, AnyError> {
+    let Some(f) = sheet.frames.get(name) else { return Ok(None) };
+    if f.rect.w == 0 || f.rect.h == 0 {
+        return Ok(None);
+    }
+    let (ox, oy, ow, oh) = *old.frames.get(index).ok_or_else(|| format!("the old sprite has no frame {index}"))?;
+    let side = |offset: usize, pixels: usize, source: usize, trim: usize, canvas: usize, length: usize| {
+        let border = (source as f64 - pixels as f64 * W1_HD_PER_PIXEL) / 2.0;
+        let near = offset as f64 * W1_HD_PER_PIXEL - border + trim as f64 - canvas as f64 * W1_HD_PER_PIXEL / 2.0;
+        near.abs().max((near + length as f64).abs())
+    };
+    Ok(Some(side(ox, ow, f.source.0, f.at.0, old.canvas.0, f.rect.w).max(side(oy, oh, f.source.1, f.at.1, old.canvas.1, f.rect.h))))
 }
 
 /// Takes one Warcraft I frame to its place on the Warcraft II canvas.
-fn place(sheet: &Sheet, name: &str, old: &OldSprite, index: usize, canvas: usize) -> Result<Option<Placed>, AnyError> {
+fn place(sheet: &Sheet, name: &str, old: &OldSprite, index: usize, (canvas, per_w1_pixel): (usize, f64)) -> Result<Option<Placed>, AnyError> {
     let Some(f) = sheet.frames.get(name) else { return Ok(None) };
     if f.rect.w == 0 || f.rect.h == 0 {
         return Ok(None);
@@ -319,7 +425,7 @@ fn place(sheet: &Sheet, name: &str, old: &OldSprite, index: usize, canvas: usize
     let (ox, oy, ow, oh) = *old.frames.get(index).ok_or_else(|| format!("the old sprite has no frame {index}"))?;
     // the HD frame is the old frame at 16 to 1 with a border round it: share the difference
     let border = |source: usize, pixels: usize| (source as f64 - pixels as f64 * W1_HD_PER_PIXEL) / 2.0;
-    let scale = W2_HD_PER_W1_PIXEL / W1_HD_PER_PIXEL;
+    let scale = per_w1_pixel / W1_HD_PER_PIXEL;
     // top-left of the trimmed picture, in Warcraft I HD pixels from the old canvas's middle
     let from_middle = |offset: usize, border: f64, trim: usize, canvas: usize| {
         offset as f64 * W1_HD_PER_PIXEL - border + trim as f64 - canvas as f64 * W1_HD_PER_PIXEL / 2.0
@@ -433,6 +539,50 @@ fn loaded(unit: &UnitArt, stem: &str) -> Option<(String, String)> {
 /// The same for one look of a unit: `look` is the old sprite (without `.grp`) and the frame-name
 /// prefix in the HD sheet, `art` the name the two sheets and their frames get.
 fn convert_look(root: &Path, scripts: (&[u8], &[u8]), unit: &UnitArt, w2_unit: u8, dir: &Path, look: (&str, &str), art: &str) -> Result<Converted, AnyError> {
+    let made = look_frames(root, scripts, unit, w2_unit, look, art)?;
+    let sheet = write_sheet(&dir.join("art").join(format!("{art}.json")), &made.pictures, made.canvas)?;
+    write_sheet(&dir.join("art").join(format!("{art}_masks.json")), &made.team, made.canvas)?;
+    Ok(Converted {
+        rows: made.rows,
+        notes: made.notes,
+        old_frames: made.old_frames,
+        old_canvas: made.old_canvas,
+        frames: made.pictures.len(),
+        masks: made.team.len(),
+        cut_off: made.cut_off,
+        sheet,
+    })
+}
+
+/// One look of a unit as Warcraft II wants it, before it is written anywhere: its frames in the
+/// order Warcraft II plays them, named `<art>_0` up, and their team-colour masks, named
+/// `<art>_0_team` up, each with its place on the Warcraft II canvas.
+pub struct Look {
+    pub pictures: Vec<(String, Placed)>,
+    pub team: Vec<(String, Placed)>,
+    /// The side of the square canvas the places are counted on.
+    pub canvas: usize,
+    pub rows: Vec<usize>,
+    pub notes: Vec<String>,
+    pub old_frames: usize,
+    pub old_canvas: (usize, usize),
+    pub cut_off: usize,
+}
+
+/// A unit's own look and, for a worker, its two loaded looks, each under the name Warcraft II
+/// gives that look's sprite: `stem` for the unit's own (`grunt`, `peon`, ...), then `peong` and
+/// `peonl`. For `unitsheets`, which puts them into the game's own sheets under those names.
+pub fn looks(root: &Path, scripts: (&[u8], &[u8]), unit: &UnitArt, stem: &str) -> Result<Vec<(String, Look)>, AnyError> {
+    let mut out = vec![(stem.to_string(), look_frames(root, scripts, unit, unit.w2_slot, (unit.w1_sprite, unit.w1_prefix), stem)?)];
+    for (loaded_stem, _, _) in LOADS {
+        if let Some((sprite, prefix)) = loaded(unit, loaded_stem) {
+            out.push((loaded_stem.to_string(), look_frames(root, scripts, unit, unit.w2_slot, (&sprite, &prefix), loaded_stem)?));
+        }
+    }
+    Ok(out)
+}
+
+fn look_frames(root: &Path, scripts: (&[u8], &[u8]), unit: &UnitArt, w2_unit: u8, look: (&str, &str), art: &str) -> Result<Look, AnyError> {
     let old_path = root.join(format!("{}.grp", look.0));
     let old = read_old_sprite(&std::fs::read(&old_path).map_err(|e| format!("{}: {e}", old_path.display()))?)?;
     let sheets = root.join("data").join("hd").join("units");
@@ -441,28 +591,26 @@ fn convert_look(root: &Path, scripts: (&[u8], &[u8]), unit: &UnitArt, w2_unit: u
     let ours = unitscript::moves(scripts.0, unit.w1_kind as usize, Game::One).map_err(|e| format!("Warcraft I's script for {}: {e}", unit.name))?;
     let theirs = unitscript::moves(scripts.1, w2_unit as usize, Game::Two).map_err(|e| format!("Warcraft II's script for unit {w2_unit}: {e}"))?;
     let (rows, notes) = unitscript::row_map(&ours, &theirs);
-    let canvas = w2_canvas(unit.w2_pixels);
+    let (canvas, per_w1_pixel) = measure(unit);
     let (mut pictures, mut team) = (Vec::new(), Vec::new());
     let mut cut_off = 0;
     for (row, &w1_row) in rows.iter().enumerate() {
         for column in 0..5 {
             let (target, source) = (row * 5 + column, w1_row * 5 + column);
             let name = format!("{}{source}", look.1);
-            let placed = place(&sprites, &name, &old, source, canvas)?.ok_or_else(|| format!("frame {name} is missing or empty"))?;
+            let placed = place(&sprites, &name, &old, source, (canvas, per_w1_pixel))?.ok_or_else(|| format!("frame {name} is missing or empty"))?;
             let f = &sprites.frames[&name];
-            let scale = W2_HD_PER_W1_PIXEL / W1_HD_PER_PIXEL;
+            let scale = per_w1_pixel / W1_HD_PER_PIXEL;
             if placed.picture.width + 1 < (f.rect.w as f64 * scale) as usize || placed.picture.height + 1 < (f.rect.h as f64 * scale) as usize {
                 cut_off += 1;
             }
             pictures.push((format!("{art}_{target}"), placed));
-            if let Some(mask) = place(&masks, &format!("{name}_team"), &old, source, canvas)? {
+            if let Some(mask) = place(&masks, &format!("{name}_team"), &old, source, (canvas, per_w1_pixel))? {
                 team.push((format!("{art}_{target}_team"), mask));
             }
         }
     }
-    let sheet = write_sheet(&dir.join("art").join(format!("{art}.json")), &pictures, canvas)?;
-    write_sheet(&dir.join("art").join(format!("{art}_masks.json")), &team, canvas)?;
-    Ok(Converted { rows, notes, old_frames: old.frames.len(), old_canvas: old.canvas, frames: pictures.len(), masks: team.len(), cut_off, sheet })
+    Ok(Look { pictures, team, canvas, rows, notes, old_frames: old.frames.len(), old_canvas: old.canvas, cut_off })
 }
 
 /// Builds an extension folder: one unit (`footman`), or every unit of a side that has a true
@@ -577,7 +725,7 @@ pub fn build(root: &Path, w2_data: &Path, key: &str, new_slot: Option<u8>, out: 
             println!("            {note}");
         }
         if done.cut_off > 0 {
-            let canvas = w2_canvas(unit.w2_pixels);
+            let (canvas, _) = measure(unit);
             println!("            {} frames reach past the {canvas} x {canvas} canvas and are cut at its edge", done.cut_off);
         }
         println!(
