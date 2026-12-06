@@ -368,6 +368,17 @@ impl Terrain {
         Ok((old, format!("{folder}/{stem}.grp/{stem}_{index}")))
     }
 
+    /// How many cells across a Warcraft I building stands on, from its old sprite's canvas: a
+    /// cell is 16 old pixels, and the canvas is the ground and half a cell more on every side
+    /// (48 for the Farm's 2 cells, 64 for the Town Hall's 3).
+    pub fn cells(root: &Path, sprite: &str) -> Result<usize, AnyError> {
+        let (old, _) = Self::old(root, sprite, 0)?;
+        if old.canvas.0 != old.canvas.1 || old.canvas.0 < 32 || !old.canvas.0.is_multiple_of(16) {
+            return Err(format!("{sprite}: a canvas of {} x {} is not a building's as this tool knows them", old.canvas.0, old.canvas.1).into());
+        }
+        Ok(old.canvas.0 / 16 - 1)
+    }
+
     /// The measure (Warcraft II HD pixels to one Warcraft I pixel) at which these frames, each
     /// an old sprite's path and a frame's number, all stay inside a square canvas `canvas` wide
     /// with the middle of their old canvas on its middle: the port's usual 13.5, or less for a
@@ -567,6 +578,11 @@ pub struct Look {
     pub old_frames: usize,
     pub old_canvas: (usize, usize),
     pub cut_off: usize,
+    /// The old sprite the look is from (its path under the game's folder, without `.grp`) and,
+    /// for each frame in Warcraft II's order, the old sprite's frame and whether Warcraft I
+    /// Remastered has a team-colour mask for it. For the classic sprite (`classicart.rs`).
+    pub old_sprite: String,
+    pub sources: Vec<(usize, bool)>,
 }
 
 /// A unit's own look and, for a worker, its two loaded looks, each under the name Warcraft II
@@ -592,7 +608,7 @@ fn look_frames(root: &Path, scripts: (&[u8], &[u8]), unit: &UnitArt, w2_unit: u8
     let theirs = unitscript::moves(scripts.1, w2_unit as usize, Game::Two).map_err(|e| format!("Warcraft II's script for unit {w2_unit}: {e}"))?;
     let (rows, notes) = unitscript::row_map(&ours, &theirs);
     let (canvas, per_w1_pixel) = measure(unit);
-    let (mut pictures, mut team) = (Vec::new(), Vec::new());
+    let (mut pictures, mut team, mut sources) = (Vec::new(), Vec::new(), Vec::new());
     let mut cut_off = 0;
     for (row, &w1_row) in rows.iter().enumerate() {
         for column in 0..5 {
@@ -605,12 +621,14 @@ fn look_frames(root: &Path, scripts: (&[u8], &[u8]), unit: &UnitArt, w2_unit: u8
                 cut_off += 1;
             }
             pictures.push((format!("{art}_{target}"), placed));
-            if let Some(mask) = place(&masks, &format!("{name}_team"), &old, source, (canvas, per_w1_pixel))? {
+            let mask = place(&masks, &format!("{name}_team"), &old, source, (canvas, per_w1_pixel))?;
+            sources.push((source, mask.is_some()));
+            if let Some(mask) = mask {
                 team.push((format!("{art}_{target}_team"), mask));
             }
         }
     }
-    Ok(Look { pictures, team, canvas, rows, notes, old_frames: old.frames.len(), old_canvas: old.canvas, cut_off })
+    Ok(Look { pictures, team, canvas, rows, notes, old_frames: old.frames.len(), old_canvas: old.canvas, cut_off, old_sprite: look.0.to_string(), sources })
 }
 
 /// Builds an extension folder: one unit (`footman`), or every unit of a side that has a true

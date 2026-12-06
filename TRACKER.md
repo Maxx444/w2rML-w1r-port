@@ -268,6 +268,125 @@ interim route.
         byte). That also replaced the fighting-Critter trial `W1 orc04` with the plain map.
         The fan levels' folder was not rebuilt (its halls still stand on 4 x 4). Main has no
         port maps. Not seen in the game yet
+      - **Seen by Maxx444 2026-12-06 on `W1 orc01`:** the game takes a building's ground
+        from the map (Great Hall on 3 x 3, Blacksmith on 2 x 2, each in the middle of its
+        selection box; the green squares when building are 2 x 2). **But "the build command
+        mouse paint brush is off. The art is not centered on the tool footprint":** the
+        picture under the mouse sits half a cell right and down of the green squares.
+        Why, read from the game's program the same day: a standing unit is drawn with the
+        middle of its classic sprite's canvas on the middle of its ground (`004EFD40`, half
+        the ground from a table made from the footprints at `00917AD0`), but the picture
+        under the mouse is drawn with that canvas's corner on the corner cell (`004DC3A0`
+        hands `0050E4D0` the cell and the canvas's width and height; no centring). In HD
+        both are then drawn 9 classic pixels wider on every side, the HD frame's whole
+        canvas stretched onto that (`00619B40`, as read; this also explains the Skeleton's
+        half measure). The two agree only where the canvas is the ground's size.
+        **Fix built 2026-12-06 into scratch (`unit-sheets-036`), not in place, not seen:**
+        the Town Hall and Blacksmith get their HD frames on the canvas of Warcraft I's
+        ground (770 and 554) and, in the same lot, a copy of the game's classic sprite on
+        that ground's canvas (96 and 64), its own classic picture shrunk onto it: eight
+        `.grp` files (`Art/unit/<side>/[x_]thall.grp`, `[x_]black.grp`), written by the new
+        `grp.rs`. The plugin as it is (0.3.2) takes such names and hands any file the game
+        opens; that it does so for a `.grp` is not seen yet. 41 files; 24 of the 33 in
+        place are unchanged; every stock size matches both games. 87 tests, lint clean.
+        Side effects: in classic graphics those two buildings are Warcraft II's own
+        pictures at two thirds and three quarters size; a dungeon map would get the smaller
+        classic canvas without the HD frames to match, but no dungeon has a building or a
+        worker
+      - **Maxx444, 2026-12-06, on the classic side effect: "i want the w1r picture".** So
+        the eight classic sprites are now made from Warcraft I's classic pictures
+        (`classicart.rs`), built into scratch `unit-sheets-037` (the other 33 files are the
+        same as `-036`), not in place, not seen in the game: frame 0 from `<name>_2`, frame
+        1 from `<name>_1`'s last frame, every pixel doubled (16 to 32 a cell), the middle of
+        the old canvas on the middle of the ground's canvas. Colours: Warcraft I's palette
+        (terrain's `.ppl` for 0-127, the side's `_game.ppl` above) to the nearest of
+        Warcraft II's entries 96-239 that all four tilesets hold alike, without the
+        rotated 205-207 and the player's 208-211; Warcraft I's player colours (176-183 red,
+        200-207 blue) become 208-211 by strength where Warcraft I Remastered has a mask for
+        that picture (the Orc Town Hall and Blacksmith, finished). The classic canvas has
+        to be the ground itself, and Warcraft I draws past its ground, so by the same rule
+        as in HD (drawn smaller, not cut): the Town Halls fit at full size, the Human
+        Blacksmith is at 94% (one row past the ground), the Orc Blacksmith at 80% (4 old
+        pixels past it on either side). Looked at as a picture beside Warcraft I's own
+        (that picture is replaced by the ones named below). 91 tests, lint clean
+      - **Maxx444, 2026-12-06: "build all the classic art", "so I can press f5 to switch
+        modes and it displays w1 correctly for each mode".** Built into scratch
+        `unit-sheets-038` (78 files: the 33 of `-037` that are not classic sprites unchanged,
+        and 45 classic sprites), not in place, not seen in the game:
+          - every unit in the sheets gets its classic sprite in its side's lot (15 files:
+            `Art/unit/human|orc/grunt, peon, peong, peonl, catapult, knight, spear.grp` and
+            `orc/skeleton.grp`): the same frames in the same order as the HD look (the rows
+            from the two unit scripts), every pixel doubled, on the game's own canvas for
+            that sprite (72, 64 for the catapults, 56 for the Skeleton). A unit is never
+            shrunk; frames that reach past the canvas are cut at its edge: 1 of the
+            Footman's 60 and 14 of the Raider's 70 (up to 4 old pixels of a blade)
+          - every building gets one in its terrain's lot (30 files: the 14 buildings and
+            the Gold Mine, forest and xswamp), on its ground's canvas. Drawn smaller to fit
+            the ground: Human Farm, Tower and Blacksmith 94%, Church 96%; Orc Farm 73%,
+            Barracks 83%, Tower and Blacksmith 80%. The rest at full size
+          - the player's colour is side by side now: blue 200-207 on the Human side's
+            pictures, red 176-183 on the Orc side's, each only where Warcraft I Remastered
+            has a mask for that frame (the Raider uses two blues as plain colours). No unit
+            uses a colour that differs between Warcraft I's terrains, so the forest's
+            palette serves for all units
+          - the tool reads back every sprite it writes before it counts as built. Every
+            one of the 77 stock sizes in the stamp matches both games. 92 tests, lint
+            clean. Looked at as pictures (`out\look\classic-units.png`, `-units-2`,
+            `classic-buildings-forest`, `-swamp`)
+          - not covered: Lothar (drawn from a sprite outside these sheets, in HD too), the
+            Daemon (not built in HD either), shots and other effects, the shared building
+            site, and the terrain in classic graphics outside the Test copy. The units'
+            card pictures already had their classic sheets
+          - **In place 2026-12-06 (Maxx444: "Yes, put in"):** the 78 files of
+            `unit-sheets-038` are in the plugin's `data/units` folder (game closed, the
+            stamp written last, every file compared byte for byte; the loader's `verify`
+            says ok, plugin still 0.3.2). The maps were not rebuilt. To see: F5 on a forest
+            and a swamp map (units, buildings, a worker carrying gold and lumber, both
+            sides' player colours), the picture under the mouse when building a Blacksmith
+            and a Town Hall in both graphics, and in the plugin's log that the classic
+            sprites were handed over
+          - **Seen by Maxx444 2026-12-06: "HD looks good so far. CG didn't apply."** The
+            plugin's list of file reads says all 45 classic sprite files were handed over
+            and taken, so the game does not draw from them. It draws classic graphics from
+            one sheet for each terrain, `Art/hd/classic/classic_<era>.png` (a picture of
+            palette entries, 4096 x 2368, with the terrain and the fog in it too): each
+            sprite frame is there as its whole canvas, untrimmed, named
+            `Orc/grunt.grp/indexed_0` up, entry 0 see-through, pixel for pixel the sprite
+            file's. Frames that look alike share one place (a loaded worker shares most of
+            the plain worker's). The game reads the picture through `TextureFileRead` (the
+            file's bytes) and its description through `SFileOpen`. From a sprite file it
+            takes the canvas only
+          - **Fix built 2026-12-06, not in place, not seen:** `unit-sheets` now also builds
+            a copy of `classic_forest`, `classic_xswamp` and `classic_swamp` (the dungeons'
+            place; units only), picture and description, each a lot of its own (`classic
+            <era>`): the places of the frames that go are set free and cleared, every
+            Warcraft I frame gets a place of its own (frames alike share one), and the
+            entries point at them. The free places did not suffice, so the sheets grow
+            below: 4096 x 2536 (forest, xswamp: 900 frames as 720 pictures) and 4096 x 2512
+            (swamp: 870 as 691). The Town Hall's and Blacksmith's entries carry their
+            smaller canvas. Checked outside the tool: every frame, read through its entry,
+            is its sprite pixel for pixel; no frame that stays and no pixel outside the
+            freed places changed. A first try painted frame over frame and was caught by
+            that check (shared places overwritten)
+          - the classic sheets are built from the game folder the tool is pointed at.
+            The Test copy's hold the port's terrain (put there by `install`), Main's do
+            not, so this set (`unit-sheets-041`, 84 files) is built with `--w2` at the
+            Test copy: all 83 stock sizes match the Test copy; in Main the three classic
+            lots would be left out. When the terrain goes the plugin's way too, the
+            classic sheet has to be built with terrain and units together
+          - **Plugin 0.3.3 built, not installed:** hands a built file over through
+            `TextureFileRead` as well (0.3.2 only watched it). 94 tests, lint clean (the
+            plugin for the game's 32-bit target too). To see: F5 on a forest, a swamp and
+            a dungeon map; that the game takes a classic sheet taller than its own
+          - **Installed 2026-12-06 (Maxx444: "Yes, install both"), not seen yet:** plugin
+            0.3.3 (file, description and README in the plugin's folder; version and the
+            file's sha256 set in the loader's `state.json`, a copy of the old one kept
+            beside it) and the 84 files of `unit-sheets-041` in `data/units`, each the same
+            as built. The loader's `verify` says ok and lists `w1r-port 0.3.3`. By the
+            stamp the Test copy takes all 14 lots, Main 11 (the three classic lots left
+            out there)
+          - **Maxx444 after trying it, 2026-12-06: "looking good".** No word yet on each
+            map kind or on the picture under the mouse when choosing where to build
       - To see once in place: buildings on a forest map (human01) and a swamp map (orc01),
         being built and finished, the Town Hall and Blacksmith on their larger ground, the
         selection box, the Orc Farm's left edge, a mine with a worker inside, and the loading

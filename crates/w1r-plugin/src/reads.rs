@@ -17,13 +17,19 @@
 //! where the game was started through a link to its folder, pictures are asked for by the
 //! folder's real name (`real_name`), by which the loader knows what it got ready.
 //!
+//! Since 0.3.3 a built file is handed over through `TextureFileRead` too. The game's classic
+//! graphics draw every unit and building from one sheet for each terrain
+//! (`Art\hd\classic\classic_<era>.png`, a picture of palette entries), and the game reads that
+//! file's bytes through this routine, not through `StbiLoad`. Seen 2026-12-06: without it the
+//! classic graphics kept Warcraft II's units while the HD graphics showed Warcraft I's.
+//!
 //! The routines, by the names and shapes the loader publishes for them, each checked against the
 //! game's program (build 1.0.2.2818): `SFileOpen` returns clearing its four arguments itself,
 //! the others leave that to the caller.
 //!
 //! - `SFileOpen`: `bool(__stdcall*)(void* archive, const char* path, uint32_t flags, void** handleOut)`
 //! - `TextureFileRead`: `void*(__cdecl*)(const char* path, size_t* sizeOut)`, called on the
-//!   texture loader's own thread
+//!   texture loader's own thread; it hands back a file's bytes as they are on disk
 //! - `GameMapInit`: `int(__cdecl*)(int savedGame)`, which loads a map's terrain and unit pictures
 //! - `StbiLoad` (since 0.2.4): `unsigned char*(__cdecl*)(const char* path, int* x, int* y, int* comp, int req_comp)`,
 //!   which opens a picture file by its path and hands back its pixels. It is how the game gets
@@ -221,6 +227,17 @@ unsafe extern "C" fn texture_hook(path: *const c_char, size_out: *mut usize) -> 
     }
     let place = ask(Routine::Texture, path, 0);
     let next = unsafe { core::mem::transmute::<*mut c_void, TextureFn>(next) };
+    if let Some(ours) = ours(path) {
+        // since 0.3.3: the classic sheet comes this way (the file's bytes as they are); should
+        // the game's routine not find the built one, it reads its own after all
+        let data = unsafe { next(ours.path(), size_out) };
+        handed(place, !data.is_null());
+        if !data.is_null() {
+            let size = if size_out.is_null() { None } else { Some(unsafe { *size_out } as u32) };
+            answer(place, true, size);
+            return data;
+        }
+    }
     let data = unsafe { next(path, size_out) };
     let size = if data.is_null() || size_out.is_null() { None } else { Some(unsafe { *size_out } as u32) };
     answer(place, !data.is_null(), size);

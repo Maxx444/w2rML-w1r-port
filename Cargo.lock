@@ -309,7 +309,7 @@ version = "0.0.1"
 
 [[package]]
 name = "w1r-plugin"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "w2r-abi",
  "w2r-formats",

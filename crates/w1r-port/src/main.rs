@@ -1,4 +1,6 @@
 mod atlas;
+mod classicart;
+mod grp;
 mod icons;
 mod logs;
 mod pngbench;

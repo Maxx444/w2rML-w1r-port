@@ -14,6 +14,16 @@
 //! the game's sheets with the ones written down in `built.txt` and leaves the game alone when
 //! they differ). Nothing built here is shipped.
 //!
+//! The game's classic graphics (F5 in a match) draw from one sheet for each terrain,
+//! `Art\hd\classic\classic_<era>.png`: a picture of palette entries that holds the terrain, the
+//! fog and every classic sprite's frames, each frame its sprite's whole canvas, named
+//! `Orc/grunt.grp/indexed_0` up. (Seen 2026-12-06: with only the classic sprite files changed,
+//! classic graphics still drew Warcraft II's units. From a sprite file the game takes the
+//! canvas and no picture.) So every unit and building gets a classic sprite made from Warcraft
+//! I's classic pictures (`classicart.rs`), written as a sprite file in its own lot, and painted
+//! into a copy of the classic sheet of each terrain the port's maps use (`classic_sheets`):
+//! both graphics show Warcraft I's art (asked for by Maxx444, 2026-12-06).
+//!
 //! A sheet is packed afresh: every frame that stays is copied from the game's sheet, the frames
 //! of the units that go are left out, Warcraft I's are added, and all of them are laid out again.
 //! The game's sheets are at most 8192 pixels a side, which is as far as some graphics cards go,
@@ -336,6 +346,7 @@ pub fn build(root: &Path, w2_data: &Path, only: Option<&str>, out: &Path) -> Res
          Built from the two games on this computer; not to be passed on. Build them again after either game or the port has changed.\n",
         env!("CARGO_PKG_VERSION")
     );
+    let mut classics: Vec<Classic> = Vec::new();
     for side in [Side::Human, Side::Orc] {
         let units: Vec<&(&UnitArt, &str)> = wanted.iter().filter(|(u, _)| u.side == side).collect();
         if units.is_empty() {
@@ -420,10 +431,35 @@ pub fn build(root: &Path, w2_data: &Path, only: Option<&str>, out: &Path) -> Res
                 stamp.push_str(&format!("stock\t{name}.{ending}\t{bytes}\n"));
             }
         }
+        // the classic sprites: the same frames in the same order, from Warcraft I's classic
+        // pictures, each on the canvas of the game's own sprite of that name. A unit's colours
+        // are the same on every terrain, so the forest's palette serves.
+        let colours = crate::classicart::Colours::read(root, w2_data, "forest", side_name(side))?;
+        for (stem, look) in &looks {
+            let name = format!("Art/unit/{}/{stem}.grp", side_name(side));
+            let file = w2_data.join("Art").join("unit").join(side_name(side)).join(format!("{stem}.grp"));
+            let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let (theirs, canvas) = crate::grp::Grp::head(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+            if theirs != look.sources.len() || canvas.0 != canvas.1 {
+                return Err(format!("{name}: {theirs} frames on {} x {}, where Warcraft I's look has {} for a square canvas", canvas.0, canvas.1, look.sources.len()).into());
+            }
+            let old = crate::classicart::OldPicture::read(root, &look.old_sprite, look.sources.iter().map(|s| s.0))?;
+            let players: Vec<bool> = look.sources.iter().map(|s| s.1).collect();
+            let (ours, cut) = crate::classicart::unit(&old, canvas.0, &colours, &players);
+            write_classic(out, &name, &ours)?;
+            println!(
+                "  {name}: classic sprite, {theirs} frames on {} x {0}{}",
+                canvas.0,
+                if cut > 0 { format!("; {cut} cut at the canvas's edge") } else { String::new() }
+            );
+            stamp.push_str(&format!("stock\t{name}\t{}\n", bytes.len()));
+            classics.push(Classic { era: None, sprite: format!("{}/{stem}.grp", sheet_folder(side_name(side))), frames: ours });
+        }
         stamp.push_str(&format!("units\t{}\t{}\n", side_name(side), units.iter().map(|(u, _)| u.key).collect::<Vec<_>>().join(",")));
     }
     if only.is_none() {
-        buildings(root, &hd, &listed, out, &mut stamp)?;
+        buildings(root, w2_data, &listed, out, &mut stamp, &mut classics)?;
+        classic_sheets(w2_data, out, &classics, &mut stamp)?;
     }
     // the units' card pictures (the face in the selection panel and on a train button), when
     // everything is built: copies of the game's four portrait sheets with Warcraft I's
@@ -448,13 +484,27 @@ pub fn build(root: &Path, w2_data: &Path, only: Option<&str>, out: &Path) -> Res
 /// The buildings: for each terrain and each of the game's three groups of sheets there
 /// (`units_human_<era>`, `units_orc_<era>`, `units_common_<era>`), a copy with Warcraft I's
 /// buildings of that terrain in the stock buildings' frames, and a lot in the stamp.
-fn buildings(root: &Path, hd: &Path, listed: &serde_json::Value, out: &Path, stamp: &mut String) -> Result<(), AnyError> {
+///
+/// A building that stands on fewer cells in Warcraft I than in Warcraft II (the Town Hall, 3 for
+/// 4; the Blacksmith, 2 for 3) is given Warcraft I's ground by the port's maps. The game places
+/// a building's picture by its classic sprite's canvas (see `grp.rs`), and stretches the HD
+/// frame's canvas onto that canvas and 9 classic pixels more on every side. So such a building
+/// gets, in the same lot: its HD frames on the canvas of the smaller ground (cells x 216 + 122),
+/// and its classic sprite on the canvas of that ground (cells x 32). Without the two the
+/// picture under the mouse, when a worker chooses where to build, is half a cell off its ground
+/// (seen by Maxx444, 2026-12-06).
+///
+/// Every building gets a classic sprite in the place of the game's, made from Warcraft I's
+/// classic pictures (`classicart.rs`), on the canvas of its ground.
+fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path, stamp: &mut String, classics: &mut Vec<Classic>) -> Result<(), AnyError> {
+    let hd = &w2_data.join("Art").join("hd");
     for &(w1_terrain, era, before) in TERRAINS {
         let terrain = unitart::Terrain::read(root, w1_terrain)?;
         for group in ["human", "orc", "common"] {
             let base = format!("units_{group}_{era}");
             let stock = [read_sheet(&hd.join("unit").join(format!("{base}_sprites.json")))?, read_sheet(&hd.join("unit").join(format!("{base}_masks.json")))?];
             let (mut pictures, mut masks, mut gone, mut keys, mut cut, mut smaller) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let (mut classic, mut regrounded, mut classic_smaller) = (Vec::new(), Vec::new(), Vec::new());
             for b in BUILDINGS.iter().filter(|b| b.group == group) {
                 let stem = format!("{before}{}", b.w2.1);
                 let entry = &listed["sprites"][format!("art/unit/{}/{stem}.grp", b.w2.0)];
@@ -471,22 +521,54 @@ fn buildings(root: &Path, hd: &Path, listed: &serde_json::Value, out: &Path, sta
                 // A building whose picture reaches past Warcraft II's canvas (the Orc Farm's horn,
                 // the Orc Barracks' tusks) is drawn smaller, both pictures alike, so that nothing
                 // of it is cut (Maxx444, 2026-12-06).
-                let canvas = stock[0].frames[&format!("{stem}_0")].1.canvas;
                 let sources = sources.map(|(file, index)| (format!("data/art/unit/{}/{file}", b.w1.0), index));
+                let stock_canvas = stock[0].frames[&format!("{stem}_0")].1.canvas;
+                let (cells, stock_cells) = (unitart::Terrain::cells(root, &sources[0].0)?, (stock_canvas.0.saturating_sub(122) + 108) / 216);
+                let own_ground = cells != stock_cells;
+                let mut players = Vec::new();
+                let canvas = if own_ground { (cells * 216 + 122, cells * 216 + 122) } else { stock_canvas };
                 let per_w1_pixel = terrain.measure_that_fits(root, &sources, canvas.0)?;
                 if per_w1_pixel < unitart::W2_HD_PER_W1_PIXEL {
                     smaller.push(format!("{} at {:.1}%", b.key, per_w1_pixel / unitart::W2_HD_PER_W1_PIXEL * 100.0));
                 }
                 for (target, (sprite, index)) in sources.iter().enumerate() {
                     let name = format!("{stem}_{target}");
-                    let canvas = stock[0].frames[&name].1.canvas;
+                    let canvas = if own_ground { canvas } else { stock[0].frames[&name].1.canvas };
                     let (picture, mask, was_cut) = terrain.frame(root, sprite, *index, canvas.0, per_w1_pixel)?;
                     if was_cut {
                         cut.push(name.clone());
                     }
                     pictures.push(Piece { names: vec![Named { name: name.clone(), at: picture.at, canvas, trimmed: true }], picture: picture.picture });
+                    players.push(mask.is_some());
                     if let Some(mask) = mask {
                         masks.push(Piece { names: vec![Named { name: format!("{name}_team"), at: mask.at, canvas, trimmed: true }], picture: mask.picture });
+                    }
+                }
+                {
+                    // the classic sprite: Warcraft I's classic pictures on the ground's canvas, in
+                    // the place of the game's file, which is read for what it holds and its size
+                    let name = format!("Art/unit/{}/{stem}.grp", b.w2.0);
+                    let file = w2_data.join("Art").join("unit").join(b.w2.0).join(format!("{stem}.grp"));
+                    let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                    let (theirs, theirs_canvas) = crate::grp::Grp::head(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+                    if theirs_canvas != (stock_cells * 32, stock_cells * 32) || theirs != 2 {
+                        return Err(format!("{name}: {theirs} frames on {} x {}, where this tool knows 2 on {} x {0}", theirs_canvas.0, theirs_canvas.1, stock_cells * 32).into());
+                    }
+                    let colours = crate::classicart::Colours::read(root, w2_data, w1_terrain, b.w1.0)?;
+                    let mut old = Vec::new();
+                    for (sprite, index) in &sources {
+                        old.extend(crate::classicart::OldPicture::read(root, sprite, [*index])?);
+                    }
+                    // a picture follows its owner's colour where Warcraft I Remastered's does
+                    let (ours, part) = crate::classicart::building(&old, cells, &colours, &players);
+                    write_classic(out, &name, &ours)?;
+                    classics.push(Classic { era: Some(era), sprite: format!("{}/{stem}.grp", sheet_folder(b.w2.0)), frames: ours });
+                    classic.push((name, bytes.len()));
+                    if part < 1.0 {
+                        classic_smaller.push(format!("{} at {:.0}%", b.key, part * 100.0));
+                    }
+                    if own_ground {
+                        regrounded.push(format!("{} on {cells} x {cells} (the game's: {stock_cells} x {stock_cells})", b.key));
                     }
                 }
                 gone.push(stem);
@@ -494,11 +576,14 @@ fn buildings(root: &Path, hd: &Path, listed: &serde_json::Value, out: &Path, sta
             }
             let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
             println!(
-                "  buildings, {group} {era}: {} ({} pictures and {} masks from Warcraft I's {w1_terrain}){}{}",
+                "  buildings, {group} {era}: {} ({} pictures and {} masks from Warcraft I's {w1_terrain}; {} classic sprites){}{}{}{}",
                 keys.join(", "),
                 pictures.len(),
                 masks.len(),
+                classic.len(),
+                if regrounded.is_empty() { String::new() } else { format!("; on Warcraft I's ground, with the classic sprite's canvas to match: {}", regrounded.join(", ")) },
                 if smaller.is_empty() { String::new() } else { format!("; drawn smaller to fit the canvas: {}", smaller.join(", ")) },
+                if classic_smaller.is_empty() { String::new() } else { format!("; classic picture drawn smaller to fit the ground: {}", classic_smaller.join(", ")) },
                 if cut.is_empty() { String::new() } else { format!("; cut at the canvas's edge: {}", cut.join(", ")) }
             );
             for (kind, sheet, new) in [("sprites", &stock[0], pictures), ("masks", &stock[1], masks)] {
@@ -538,9 +623,220 @@ fn buildings(root: &Path, hd: &Path, listed: &serde_json::Value, out: &Path, sta
                     stamp.push_str(&format!("stock\t{name}.{ending}\t{bytes}\n"));
                 }
             }
+            for (name, bytes) in &classic {
+                stamp.push_str(&format!("stock\t{name}\t{bytes}\n"));
+            }
             stamp.push_str(&format!("units\t{group} {era} buildings\t{}\n", keys.join(",")));
         }
     }
+    Ok(())
+}
+
+/// A classic sprite made here, for the classic sheets: the terrain whose sheet it goes into
+/// (every one for a unit), and the name the sheet's frames have before `/indexed_<n>`.
+struct Classic {
+    era: Option<&'static str>,
+    sprite: String,
+    frames: crate::grp::Grp,
+}
+
+/// A folder under `Art/unit` as the classic sheets spell it.
+fn sheet_folder(folder: &str) -> &'static str {
+    match folder {
+        "human" => "Human",
+        "orc" => "Orc",
+        _ => "Other",
+    }
+}
+
+/// The classic sheets of the terrains the port's maps use: Warcraft II's forest, its second
+/// swamp, and `swamp`, whose place the dungeons take (units only: no dungeon has a building).
+const CLASSIC_ERAS: [&str; 3] = ["forest", "xswamp", "swamp"];
+
+/// What `paint_classics` did, for the report.
+#[derive(Debug, Default, PartialEq)]
+struct Painted {
+    frames: usize,
+    /// Pictures put on the sheet: frames that look alike share one.
+    pictures: usize,
+    /// Rows of pixels added below the game's own, where the places set free did not suffice.
+    added: usize,
+}
+
+/// Puts classic sprites' frames on a classic sheet and points the frames' entries in its
+/// description at them.
+///
+/// In the game's sheet a frame is its sprite's whole canvas, untrimmed, and frames that look
+/// alike share one place (a worker carrying gold shares most of the plain worker's), so a frame
+/// cannot simply be painted over the game's frame of the same name: Warcraft I's two frames
+/// there may differ (seen 2026-12-06). So the places of all the frames that go are set free
+/// first (cleared: entry 0 is see-through; a place a frame that stays also uses is left alone),
+/// and each new picture takes a free place of its canvas's size, or the corner of a larger one
+/// its own sprite had (a building on Warcraft I's smaller ground), or a new place below the
+/// game's own pictures, for which the sheet grows. Frames that look alike share a place here
+/// too. Every entry is then that frame's place and its canvas's size.
+fn paint_classics(sheet: &mut crate::atlas::Indexed, doc: &mut serde_json::Value, sprites: &[&Classic]) -> Result<Painted, AnyError> {
+    type Place = (usize, usize, usize, usize);
+    // a canvas's size and the entries on it, row after row
+    type Picture = ((usize, usize), Vec<u8>);
+    let frames = doc["frames"].as_object_mut().ok_or("no \"frames\" table in the classic sheet's description")?;
+    let place_of = |name: &str, entry: &serde_json::Value| -> Result<Place, AnyError> {
+        let number = |v: &serde_json::Value, key: &str| v[key].as_u64().map(|n| n as usize).ok_or_else(|| format!("frame {name} has no \"{key}\""));
+        let f = &entry["frame"];
+        Ok((number(f, "x")?, number(f, "y")?, number(f, "w")?, number(f, "h")?))
+    };
+    // the frames that go, each with the place it has now
+    let mut going: BTreeMap<String, Place> = BTreeMap::new();
+    for sprite in sprites {
+        let count = sprite.frames.frames.len();
+        if frames.contains_key(&format!("{}/indexed_{count}", sprite.sprite)) {
+            return Err(format!("the sheet has more frames of {} than the {count} made for it", sprite.sprite).into());
+        }
+        for i in 0..count {
+            let name = format!("{}/indexed_{i}", sprite.sprite);
+            let entry = frames.get(&name).ok_or_else(|| format!("the sheet has no frame {name}"))?;
+            let (x, y, w, h) = place_of(&name, entry)?;
+            let whole = entry["rotated"].as_bool() == Some(false)
+                && entry["spriteSourceSize"]["x"].as_u64() == Some(0)
+                && entry["spriteSourceSize"]["y"].as_u64() == Some(0)
+                && (entry["sourceSize"]["w"].as_u64(), entry["sourceSize"]["h"].as_u64()) == (Some(w as u64), Some(h as u64));
+            if !whole || x + w > sheet.width || y + h > sheet.height {
+                return Err(format!("frame {name} is not its sprite's whole canvas inside the picture, which is how this tool knows the classic sheets").into());
+            }
+            if sprite.frames.canvas.0 > w || sprite.frames.canvas.1 > h {
+                return Err(format!("frame {name} is {w} x {h}, too small for a canvas of {} x {}", sprite.frames.canvas.0, sprite.frames.canvas.1).into());
+            }
+            if going.insert(name.clone(), (x, y, w, h)).is_some() {
+                return Err(format!("frame {name} was made twice").into());
+            }
+        }
+    }
+    // their places, without the ones a frame that stays is in too: free, and cleared
+    let mut staying = std::collections::BTreeSet::new();
+    for (name, entry) in frames.iter().filter(|(name, _)| !going.contains_key(*name)) {
+        staying.insert(place_of(name, entry)?);
+    }
+    let mut free: BTreeMap<(usize, usize), Vec<(usize, usize)>> = BTreeMap::new();
+    for &(x, y, w, h) in going.values().collect::<std::collections::BTreeSet<_>>() {
+        if staying.contains(&(x, y, w, h)) {
+            continue;
+        }
+        for row in 0..h {
+            sheet.data[(y + row) * sheet.width + x..(y + row) * sheet.width + x + w].fill(0);
+        }
+        free.entry((w, h)).or_default().push((x, y));
+    }
+    // taken from the top of the sheet down
+    free.values_mut().for_each(|places| places.sort_by_key(|&(x, y)| std::cmp::Reverse((y, x))));
+    let before = sheet.height;
+    // where the next new place goes below the game's pictures: its corner, and its row's height
+    let (mut next, mut row) = ((0, sheet.height), 0);
+    let mut placed: BTreeMap<Picture, (usize, usize)> = BTreeMap::new();
+    let mut report = Painted::default();
+    for sprite in sprites {
+        let canvas = sprite.frames.canvas;
+        for (i, frame) in sprite.frames.frames.iter().enumerate() {
+            let name = format!("{}/indexed_{i}", sprite.sprite);
+            let mut picture = vec![0u8; canvas.0 * canvas.1];
+            for (at, pixel) in frame.pixels.iter().enumerate() {
+                if let Some(entry) = pixel {
+                    picture[(frame.at.1 + at / frame.size.0) * canvas.0 + frame.at.0 + at % frame.size.0] = *entry;
+                }
+            }
+            let key = (canvas, picture);
+            let at = match placed.get(&key) {
+                Some(&at) => at,
+                None => {
+                    let (_, _, w, h) = going[&name];
+                    let at = match free.get_mut(&canvas).and_then(Vec::pop).or_else(|| free.get_mut(&(w, h)).and_then(Vec::pop)) {
+                        Some(at) => at,
+                        None => {
+                            if next.0 + canvas.0 > sheet.width {
+                                next = (0, next.1 + row);
+                                row = 0;
+                            }
+                            if canvas.0 > sheet.width {
+                                return Err(format!("frame {name} is wider than the sheet").into());
+                            }
+                            let at = next;
+                            next.0 += canvas.0;
+                            row = row.max(canvas.1);
+                            if at.1 + canvas.1 > sheet.height {
+                                sheet.height = at.1 + canvas.1;
+                                sheet.data.resize(sheet.width * sheet.height, 0);
+                            }
+                            at
+                        }
+                    };
+                    for y in 0..canvas.1 {
+                        sheet.data[(at.1 + y) * sheet.width + at.0..(at.1 + y) * sheet.width + at.0 + canvas.0].copy_from_slice(&key.1[y * canvas.0..(y + 1) * canvas.0]);
+                    }
+                    placed.insert(key, at);
+                    report.pictures += 1;
+                    at
+                }
+            };
+            let entry = frames.get_mut(&name).ok_or_else(|| format!("the sheet has no frame {name}"))?;
+            entry["frame"] = serde_json::json!({"x": at.0, "y": at.1, "w": canvas.0, "h": canvas.1});
+            entry["spriteSourceSize"] = serde_json::json!({"x": 0, "y": 0, "w": canvas.0, "h": canvas.1});
+            entry["sourceSize"] = serde_json::json!({"w": canvas.0, "h": canvas.1});
+            report.frames += 1;
+        }
+    }
+    report.added = sheet.height - before;
+    if report.added > 0 {
+        if sheet.height > MOST / 2 {
+            return Err(format!("the classic sheet would be {} pixels high, more than the {} this tool lets it grow to", sheet.height, MOST / 2).into());
+        }
+        doc["meta"]["size"]["h"] = sheet.height.into();
+    }
+    Ok(report)
+}
+
+/// The classic sheets, each a lot of its own: a copy of the game's `classic_<era>.png` with the
+/// classic sprites made here in the place of the game's frames, and of its description. They
+/// are built from the sheets of the game the tool is pointed at; a copy of the game whose
+/// classic sheets hold the port's terrain gets that terrain back with them, and in another game
+/// the plugin leaves these lots out (the sizes written down differ).
+fn classic_sheets(w2_data: &Path, out: &Path, classics: &[Classic], stamp: &mut String) -> Result<(), AnyError> {
+    for era in CLASSIC_ERAS {
+        let name = format!("Art/hd/classic/classic_{era}");
+        let stock = w2_data.join("Art").join("hd").join("classic").join(format!("classic_{era}.json"));
+        let text = std::fs::read_to_string(&stock).map_err(|e| format!("{}: {e}", stock.display()))?;
+        let mut doc: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", stock.display()))?;
+        let mut sheet = crate::atlas::Indexed::read_png(&stock.with_extension("png"))?;
+        let (wide, high) = (sheet.width, sheet.height);
+        let sprites: Vec<&Classic> = classics.iter().filter(|c| c.era.is_none_or(|e| e == era)).collect();
+        let painted = paint_classics(&mut sheet, &mut doc, &sprites).map_err(|e| format!("{}: {e}", stock.display()))?;
+        sheet.write_png(&out.join(built_name(&format!("{name}.png"))))?;
+        std::fs::write(out.join(built_name(&format!("{name}.json"))), serde_json::to_string_pretty(&doc)?)?;
+        println!(
+            "  classic_{era}: {} classic sprites in a copy of the game's sheet, {} frames as {} pictures; {wide} x {}{}",
+            sprites.len(),
+            painted.frames,
+            painted.pictures,
+            sheet.height,
+            if painted.added > 0 { format!(" (the game's: {wide} x {high}; {} rows added below)", painted.added) } else { " as the game's".to_string() }
+        );
+        for ending in ["png", "json"] {
+            let file = stock.with_extension(ending);
+            let bytes = std::fs::metadata(&file).map_err(|e| format!("{}: {e}", file.display()))?.len();
+            stamp.push_str(&format!("stock\t{name}.{ending}\t{bytes}\n"));
+        }
+        stamp.push_str(&format!("units\tclassic {era}\t{} sprites\n", sprites.len()));
+    }
+    Ok(())
+}
+
+/// Writes a classic sprite under the built name of the game's file `name`, and reads it back:
+/// a file this tool's own reader does not take whole is not handed to the game.
+fn write_classic(out: &Path, name: &str, sprite: &crate::grp::Grp) -> Result<(), AnyError> {
+    let bytes = sprite.write()?;
+    let back = crate::grp::Grp::read(&bytes).map_err(|e| format!("{name}: the sprite written does not read back: {e}"))?;
+    if back.canvas != sprite.canvas || back.frames.len() != sprite.frames.len() || back.frames.iter().zip(&sprite.frames).any(|(a, b)| a.at != b.at || a.pixels != b.pixels) {
+        return Err(format!("{name}: the sprite written does not read back the same").into());
+    }
+    std::fs::write(out.join(built_name(name)), bytes)?;
     Ok(())
 }
 
@@ -560,6 +856,73 @@ pub fn default_out(loader_root: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn classic_entry(x: usize, y: usize, side: usize) -> serde_json::Value {
+        serde_json::json!({"frame": {"x": x, "y": y, "w": side, "h": side}, "rotated": false, "trimmed": false,
+            "spriteSourceSize": {"x": 0, "y": 0, "w": side, "h": side}, "sourceSize": {"w": side, "h": side}})
+    }
+
+    /// What a frame of the sheet shows, read through its entry in the description.
+    fn shown(sheet: &crate::atlas::Indexed, doc: &serde_json::Value, name: &str) -> (usize, Vec<u8>) {
+        let e = &doc["frames"][name];
+        let n = |v: &serde_json::Value| v.as_u64().unwrap() as usize;
+        let (x, y, w, h) = (n(&e["frame"]["x"]), n(&e["frame"]["y"]), n(&e["frame"]["w"]), n(&e["frame"]["h"]));
+        assert_eq!((n(&e["sourceSize"]["w"]), n(&e["sourceSize"]["h"]), n(&e["spriteSourceSize"]["x"]), n(&e["spriteSourceSize"]["w"])), (w, h, 0, w), "{name}");
+        (w, (0..h).flat_map(|row| sheet.data[(y + row) * sheet.width + x..(y + row) * sheet.width + x + w].to_vec()).collect())
+    }
+
+    #[test]
+    fn classic_sprites_take_the_places_set_free_and_frames_that_shared_one_get_their_own() {
+        use crate::grp::{Frame as Part, Grp};
+        // a sheet 8 x 2 full of entry 9, in 2 x 2 places: A's two frames share the first, B has
+        // the second, a frame that stays (C) is in the third, and D shares C's
+        let mut sheet = crate::atlas::Indexed { width: 8, height: 2, data: vec![9; 16], palette: vec![0; 768] };
+        let mut frames = serde_json::Map::new();
+        for (name, x) in [("Orc/a.grp/indexed_0", 0), ("Orc/a.grp/indexed_1", 0), ("Orc/b.grp/indexed_0", 2), ("Orc/c.grp/indexed_0", 4), ("Orc/d.grp/indexed_0", 4)] {
+            frames.insert(name.into(), classic_entry(x, 0, 2));
+        }
+        let mut doc = serde_json::json!({"frames": frames, "meta": {"size": {"w": 8, "h": 2}}});
+        let one = |pixels: [u8; 4]| Part { at: (0, 0), size: (2, 2), pixels: pixels.iter().map(|&p| (p != 0).then_some(p)).collect() };
+        let sprite = |name: &str, frames: Vec<Part>| Classic { era: None, sprite: name.into(), frames: Grp { canvas: (2, 2), frames } };
+        // A's two frames differ now, B's is the same picture as A's second, D gets a picture
+        let made = [sprite("Orc/a.grp", vec![one([1, 0, 0, 2]), one([3, 3, 0, 0])]), sprite("Orc/b.grp", vec![one([3, 3, 0, 0])]), sprite("Orc/d.grp", vec![one([4, 4, 4, 4])])];
+        let report = paint_classics(&mut sheet, &mut doc, &made.iter().collect::<Vec<_>>()).unwrap();
+        // four frames as three pictures: two in the places set free, one below (C's place stays C's)
+        assert_eq!(report, Painted { frames: 4, pictures: 3, added: 2 });
+        assert_eq!((sheet.height, sheet.data.len(), &doc["meta"]["size"]["h"]), (4, 32, &serde_json::json!(4)));
+        assert_eq!(shown(&sheet, &doc, "Orc/a.grp/indexed_0").1, [1, 0, 0, 2]);
+        assert_eq!(shown(&sheet, &doc, "Orc/a.grp/indexed_1").1, [3, 3, 0, 0]);
+        assert_eq!(doc["frames"]["Orc/b.grp/indexed_0"]["frame"], doc["frames"]["Orc/a.grp/indexed_1"]["frame"]);
+        assert_eq!(shown(&sheet, &doc, "Orc/d.grp/indexed_0").1, [4, 4, 4, 4]);
+        assert_eq!(shown(&sheet, &doc, "Orc/c.grp/indexed_0").1, [9, 9, 9, 9]);
+        assert_eq!(doc["frames"]["Orc/c.grp/indexed_0"], classic_entry(4, 0, 2));
+        // the part of the sheet no frame had is as it was
+        assert_eq!(sheet.data[6..8], [9, 9]);
+    }
+
+    #[test]
+    fn a_classic_sprite_on_a_smaller_canvas_takes_the_corner_of_its_own_place() {
+        use crate::grp::{Frame as Part, Grp};
+        let mut sheet = crate::atlas::Indexed { width: 8, height: 4, data: vec![9; 32], palette: vec![0; 768] };
+        let mut frames = serde_json::Map::new();
+        frames.insert("Orc/x.grp/indexed_0".into(), classic_entry(0, 0, 4));
+        frames.insert("Orc/x.grp/indexed_1".into(), classic_entry(4, 0, 4));
+        let mut doc = serde_json::json!({"frames": frames, "meta": {"size": {"w": 8, "h": 4}}});
+        let part = |at, pixels: Vec<Option<u8>>| Part { at, size: (2, 1), pixels };
+        let sprite = |canvas, frames| Classic { era: None, sprite: "Orc/x.grp".into(), frames: Grp { canvas, frames } };
+        let small = sprite((2, 2), vec![part((0, 1), vec![Some(1), Some(2)]), part((0, 0), vec![None, Some(3)])]);
+        assert_eq!(paint_classics(&mut sheet, &mut doc, &[&small]).unwrap(), Painted { frames: 2, pictures: 2, added: 0 });
+        assert_eq!(shown(&sheet, &doc, "Orc/x.grp/indexed_0"), (2, vec![0, 0, 1, 2]));
+        assert_eq!(shown(&sheet, &doc, "Orc/x.grp/indexed_1"), (2, vec![0, 3, 0, 0]));
+        // both of the old places were cleared whole, and the sheet did not grow
+        assert_eq!((sheet.height, sheet.data.iter().filter(|&&p| p == 9).count()), (4, 0));
+        // refused: fewer frames than the sheet has, more, a canvas larger than the game's frame
+        let empty = || part((0, 0), vec![None, None]);
+        assert!(paint_classics(&mut sheet, &mut doc, &[&sprite((2, 2), vec![empty()])]).is_err());
+        assert!(paint_classics(&mut sheet, &mut doc, &[&sprite((2, 2), vec![empty(), empty(), empty()])]).is_err());
+        assert!(paint_classics(&mut sheet, &mut doc, &[&sprite((4, 4), vec![empty(), empty()])]).is_err());
+        assert_eq!((sheet_folder("human"), sheet_folder("orc"), sheet_folder("other")), ("Human", "Orc", "Other"));
+    }
 
     #[test]
     fn a_frame_belongs_to_its_own_sprite_only() {

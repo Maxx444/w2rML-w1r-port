@@ -20,6 +20,11 @@
 //! units' card pictures (the game's four `Portrait` sheets). The last point is judged lot by
 //! lot, so a copy of the game whose portrait sheets were replaced by hand still gets the units.
 //!
+//! Since 0.3.3 a lot may be a terrain's classic sheet (`Art/hd/classic/classic_<era>.png`, with
+//! its description where a frame changed size), which the game reads through `TextureFileRead`.
+//! Such a lot is built from the classic sheet of one game folder, so in another whose sheet
+//! differs it is left out like any lot whose sizes do not match.
+//!
 //! Anything unknown counts as a no, and then the game gets its own files as always. The game's
 //! files on disk are never touched, and the next map that loads is decided afresh, so there is
 //! nothing to undo.

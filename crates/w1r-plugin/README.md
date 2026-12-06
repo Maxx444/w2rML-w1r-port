@@ -61,10 +61,21 @@ files, as it does on every other map. If the game does not take a built file it 
 own after all, and the plugin warns in the loader's log. There is nothing to undo: the game's
 files on disk are never touched, and the next map is decided afresh.
 
-**What is covered.** HD graphics only, and whatever `unit-sheets` was run for: with no
-`--only`, every unit the port converts on both sides, the workers carrying gold and wood, and
-(since 0.3.2) the units' card pictures. Not yet: the units as drawn in classic graphics, saved
-games, the units' sounds and names, buildings, the spell casters.
+**What is covered.** Whatever `unit-sheets` was run for: with no `--only`, every unit the port
+converts on both sides, the workers carrying gold and wood, the buildings that have a true
+counterpart, (since 0.3.2) the units' card pictures, and (since 0.3.3) all of these in classic
+graphics too. Not yet: saved games, the units' sounds and names, the spell casters.
+
+### Classic graphics (since 0.3.3)
+
+The game's classic graphics (F5 in a match) draw every unit and building from one sheet for
+each terrain, `Art\hd\classic\classic_<era>.png`: a picture of palette entries that also holds
+that terrain's tiles. `unit-sheets` paints Warcraft I's classic pictures over the stock frames
+in a copy of it, and the plugin hands the copy over. The game reads that file through another
+routine than its HD pictures (`TextureFileRead`), which the plugin only watched before 0.3.3.
+The copy is built from the classic sheet of the game folder the tool is pointed at; in a game
+folder whose classic sheet is another, that lot is left out and classic graphics stay the
+game's own.
 
 ### The units' card pictures (since 0.3.2)
 
