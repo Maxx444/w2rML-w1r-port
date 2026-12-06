@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/w1-formats", "crates/w1r-port"]
+members = ["crates/w1-formats", "crates/w1r-port", "crates/w1r-plugin"]
 
 [workspace.package]
 version = "0.0.1"

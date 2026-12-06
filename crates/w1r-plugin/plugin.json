@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "w1r-port",
+  "name": "Warcraft I Port",
+  "version": "0.3.2",
+  "author": "Maxx444",
+  "description": "For maps made by the Warcraft I port. In single player it draws units with Warcraft I's pictures where they were built on this computer (w1r-port unit-sheets). No rule is changed. It also logs the map played and can list the files the game asks for.",
+  "entry": "w1r_port_plugin.dll",
+  "abi": 1,
+  "game_builds": ["1.0.2.2818"],
+  "capabilities": ["game.read", "hooks.raw"],
+  "affects_simulation": false,
+  "dependencies": []
+}

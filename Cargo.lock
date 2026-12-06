@@ -308,6 +308,14 @@ name = "w1-formats"
 version = "0.0.1"
 
 [[package]]
+name = "w1r-plugin"
+version = "0.3.2"
+dependencies = [
+ "w2r-abi",
+ "w2r-formats",
+]
+
+[[package]]
 name = "w1r-port"
 version = "0.0.1"
 dependencies = [
@@ -316,6 +324,16 @@ dependencies = [
  "serde_json",
  "w1-formats",
 ]
+
+[[package]]
+name = "w2r-abi"
+version = "1.4.0"
+source = "git+https://github.com/hastinbe/w2r-sdk?rev=d08c52b47fe5ddec8cc7d7c0603e46c576391adf#d08c52b47fe5ddec8cc7d7c0603e46c576391adf"
+
+[[package]]
+name = "w2r-formats"
+version = "1.2.0"
+source = "git+https://github.com/hastinbe/w2r-sdk?rev=d08c52b47fe5ddec8cc7d7c0603e46c576391adf#d08c52b47fe5ddec8cc7d7c0603e46c576391adf"
 
 [[package]]
 name = "windows-link"

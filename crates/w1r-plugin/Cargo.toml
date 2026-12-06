@@ -1,0 +1,24 @@
+[package]
+name = "w1r-plugin"
+description = "The Warcraft I port's own plugin for the W2R Mod Loader: rules a map cannot carry and files a map load asks for (work in progress; this version hands the game built pictures of units on the port's maps in single player)"
+version = "0.3.2"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The game is a 32-bit program, so the plugin is built for it:
+#   cargo build --release -p w1r-plugin --target i686-pc-windows-msvc
+# The plain workspace build also compiles it (for this computer) so that its tests run.
+[lib]
+name = "w1r_port_plugin"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The loader's public plugin interface (MIT), pinned to one commit so a build never changes under us.
+w2r-abi = { git = "https://github.com/hastinbe/w2r-sdk", rev = "d08c52b47fe5ddec8cc7d7c0603e46c576391adf" }
+
+[dev-dependencies]
+# The loader's own strict reading of plugin.json (same commit), so that a manifest the loader
+# would refuse fails our tests. Used by tests only; it is not part of the plugin.
+w2r-formats = { git = "https://github.com/hastinbe/w2r-sdk", rev = "d08c52b47fe5ddec8cc7d7c0603e46c576391adf" }
