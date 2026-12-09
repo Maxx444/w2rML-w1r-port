@@ -205,6 +205,11 @@ Done, in `w2rML-w1r-port` (see its `docs/phase0-findings.md` and `docs/formats.m
     routes). Found while reading fan-level saves: slot 51 is a dead body, and 14 "units" in two
     fan levels were such reminders, not living units. The save reader now leaves out the dead and
     the reminders.
+  - **2026-12-09: the minimap is still to be checked in the game** (Maxx444). Since the plugin
+    hands the terrain over by the kind of map (plugin 0.4.0), nobody has looked at whether the
+    minimap matches the ground shown: under each of the four tilesets, the made-up Winter and
+    Wasteland among them, in HD and classic graphics. The list of what to look at is in
+    `TRACKER.md` ("Still to check: the minimap").
 
 ## Open questions for Maxx444
 

@@ -1042,6 +1042,26 @@ Maps:
             tilesets": the notes are the README's "Winter and Wasteland: two tilesets
             Warcraft I never had" (and the README no longer says the plugin is not in
             the repository, which it has been since 2026-12-06)
+          - [ ] **Still to check: the minimap** (Maxx444, 2026-12-09: "double check the
+            minimap display to see if it looks right. I missed checking that"). Nobody
+            has looked at it in a game with the plugin's terrain; no log says how it
+            looks. Its colours come from a tileset's `<name>_mapColors.bin`, one of the
+            fourteen files of a terrain lot, built from that lot's own tiles. To look at:
+            - a forest map, a swamp map and a dungeon map, each under Forest, Winter,
+              Wasteland and Swamp: does the minimap show the ground the big view shows
+              (snow under Winter, cracked ground under Wasteland, the dungeon's floor
+              under all four on a dungeon map), with water, trees, walls and roads told
+              apart
+            - in HD and in classic graphics (F5)
+            - units and buildings as dots in their players' colours; a tree cut down
+              or a wall broken shows on it
+            - after a restart of the map, and after changing the tileset between two
+              loadings in one launch
+            - one of Warcraft II's own maps afterwards: its minimap is the game's own
+              again
+            - the map's small picture on the setup screen, if it shows one: it is
+              drawn before the plugin has decided the terrain, so it may show the
+              game's own colours or the last map's
         - Checked: 116 tests, lint clean (4 new in the plugin: the kind of map from a map
           file, the wall table's name, the decision, a terrain lot found by the kind of map;
           2 new in the tool: a frame played as a loop, a building's name in each tileset)
