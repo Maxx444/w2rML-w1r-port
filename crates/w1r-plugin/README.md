@@ -4,10 +4,12 @@ The Warcraft I port's own plugin for the W2R Mod Loader. It is where rules go th
 carry, and since 2026-12-02 also where the game is to be handed Warcraft I's files when one of
 the port's maps loads.
 
-**Since version 0.3.0 it changes what the game draws, and nothing else** (0.3.1 made that safe for the game's memory, see "Memory" below; this is 0.3.2, which adds
-the units' card pictures). On the port's maps in single
-player it hands the game Warcraft I's pictures for the units that have been built (see "Units
-in single player" below). No rule is changed, and no file of the game's is touched. Everything
+**Since version 0.3.0 it changes what the game draws, and nothing else** (0.3.1 made that safe
+for the game's memory, see "Memory" below; 0.4.0 added the terrain; this is 0.4.1, which mends
+what the first matches with it showed, see "Memory" too). On the port's
+maps in single player it hands the game Warcraft I's pictures for the units that have been built
+(see "Units in single player" below) and Warcraft I's terrain (see "Terrain" below). No rule is
+changed, and no file of the game's is touched. Everything
 else it does is looking and writing down. It asks
 for two permissions: reading the game (`game.read`) and the loader's hooks (`hooks.raw`, which
 the loader shows as dangerous because a hook runs outside its crash guard). The hooks are used
@@ -53,8 +55,8 @@ after either game or the port has been updated. Nothing is converted while the g
 copies go into the plugin's data folder (`w2r\plugins\w1r-port\data\units`) with a
 `built.txt` that says which of the game's files they were built from; they are not shipped.
 
-When a map begins to load the plugin decides, and hands the copies over only if all of this
-holds: "Warcraft I Rules" is on; the map is one of the port's (`W1 ....pud`) and not a saved
+When a map begins to load the plugin decides (for the terrain a little earlier, see
+"Terrain" below), and hands the copies over only if all of this holds: "Warcraft I Rules" is on; the map is one of the port's (`W1 ....pud`) and not a saved
 game; the game says no other machine is in the match; the built files are all there; and the
 game's own sheets still have the sizes written in `built.txt`. Otherwise the game gets its own
 files, as it does on every other map. If the game does not take a built file it is given its
@@ -64,7 +66,53 @@ files on disk are never touched, and the next map is decided afresh.
 **What is covered.** Whatever `unit-sheets` was run for: with no `--only`, every unit the port
 converts on both sides, the workers carrying gold and wood, the buildings that have a true
 counterpart, (since 0.3.2) the units' card pictures, and (since 0.3.3) all of these in classic
-graphics too. Not yet: saved games, the units' sounds and names, the spell casters.
+graphics too. The tool also builds what these units shoot (the arrow, which the Spearman
+throws too in the place of the Axethrower's axe, the catapults' stone and where it lands), in
+both graphics; the plugin needs no newer version for them. Not yet: saved games, the units'
+sounds and names, the spell casters, fire and the other effects.
+
+### Terrain (since 0.4.0)
+
+Warcraft II draws a map in the tileset chosen on the setup screen (Forest, Winter, Wasteland,
+Swamp), from fourteen files of that tileset. Before 0.4.0 the port's terrain had to be put in
+the game's folder in the place of those files. Now `unit-sheets` builds the terrain too, and
+the plugin hands it over like the sheets of units: the game's folder stays as it was installed.
+
+Which terrain a map gets goes by the kind of map, which the plugin reads from the map file (the
+tileset the converter wrote into it):
+
+| Kind of map | Setup screen says | The map is shown in |
+|---|---|---|
+| forest or swamp | Forest | Warcraft I's forest |
+| forest or swamp | Swamp | Warcraft I's swamp |
+| forest or swamp | Winter | Warcraft I's forest in the colours of Warcraft II's winter |
+| forest or swamp | Wasteland | Warcraft I's forest in the colours of Warcraft II's wasteland |
+| dungeon | any of the four | Warcraft I's dungeon |
+
+A dungeon map is the dungeon whatever was chosen, because a dungeon's tiles are numbered in
+their own way and no other terrain fits its map. Nothing is written into the game's memory for
+that: the dungeon is built once for each of the four tilesets, and the plugin hands over the
+one for the tileset the game asks for.
+
+**When it is decided.** The first file of a tileset the game asks for is its wall table
+(`Art\bgs\Forest\nf_wall.bin`), and it asks before the map begins to load. The game holds the
+map's path by then, so the plugin decides there, on the same conditions as for the units, and
+looks at the first kilobyte of the map file for its kind. A saved game is known only when the
+map begins to load: from there on it gets the game's own terrain, and this version does not
+cover saved games.
+
+**The built files** are in a folder for each terrain beside the other built files
+(`data\units\terrain-outdoor-forest`, `terrain-dungeon-winter`, ...), eight in all, each a lot of
+its own in `built.txt` (a closing line `terrain`, the kind of map, the tileset, the folder). A
+terrain is left out, and the game's own shown, where one of the game's fourteen files has
+another size than the one it was built from. That is the case in a game folder whose terrain
+was replaced by hand, as the port's `install` did before: put that folder's own files back, or
+the plugin leaves its terrain alone.
+
+The classic sheet of a tileset holds its tiles and its units together, so since 0.4.0 it
+belongs to the terrain's lot: with no terrain ready, classic graphics stay the game's own.
+
+In multiplayer nothing is handed over, as for the units.
 
 ### Classic graphics (since 0.3.3)
 
@@ -118,6 +166,39 @@ The debug log now says how full the game is, each time a map begins to load, at 
 match and at its end: `memory: ... MB of the game's addresses taken, ... MB free, the largest
 free piece ... MB`. The line for a map that begins to load is written at once, with what was
 decided for that map, so it is there even if the loading fails.
+
+#### 0.4.1: both names, and a lot kept in step
+
+The first matches with 0.4.0 (2026-12-09) showed units as pieces of other pictures from the
+fourth map loaded in one launch on. Two things again:
+
+- **The loader knows a sheet it got ready by the name it was last asked for by.** In a game
+  started through a link that may be the link's name or the folder's real one, whichever the
+  last loading used (a launch with the plugin off uses the link's). The plugin took the game's
+  own picture under the real name only, so a sheet got ready under the link's name stayed in
+  memory, about 490 MB for the two a loading, until a built sheet no longer fitted. Now the
+  game's own picture is taken and freed under both names before a built one is loaded. In such
+  a game one of the two is always loaded for nothing, which costs time (reckoned at about a
+  second a loading, not measured) and no room. A game started from its own folder has one name, and nothing changes
+  for it.
+- **A lot's files are kept in step.** When the game did not take a built sheet it got its own
+  picture, but the sheet's description and masks were still the built ones, which is what drew
+  the pieces. Now a lot's pictures are loaded one after another, and its other files wait for
+  the one being loaded (30 seconds at the most). Once the game has not taken a picture,
+  whatever is asked for of that lot afterwards is the game's own, and a description always
+  follows its own picture. So a lot that fails shows Warcraft II's pictures, whole, for that
+  map; the next map is decided afresh. What was handed over before the failing picture stays
+  (for a terrain: its tables), since the game already has it.
+
+When the game does not take a built file, the loader's log gets a short warning that names the
+lots and says what to do (close the game and start it again), and the plugin's own report of
+the match begins with the counts: `handed over: N files; NOT taken by the game ...: N (lots);
+N more of the same lots left as the game's own ...; N of the game's own pictures were taken
+first and freed ...`. Before, the counts came after the list of lots and were cut off with it.
+
+Not seen in the game yet. Not covered: a sheet the loader gets ready under the name of a
+cosmetic pack's file (loader 2.10.0) is expected to be taken through the game's own name like
+any other, and has not been tried.
 
 ## The file watcher ("Watch File Reads", off by default)
 

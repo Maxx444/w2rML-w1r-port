@@ -17,6 +17,13 @@
 //! where the game was started through a link to its folder, pictures are asked for by the
 //! folder's real name (`real_name`), by which the loader knows what it got ready.
 //!
+//! Since 0.4.1, for what the loadings of 2026-12-09 showed: the loader knows a sheet it got
+//! ready by whatever name it was last asked for by, the link's or the real one, so a game
+//! started through a link has the game's own picture taken and freed under both names. Before,
+//! a sheet got ready under the other name stayed in memory, about 245 MB each loading, until a
+//! built sheet no longer fitted. And a lot's files are kept in step (`swap::Ours`): when the
+//! game does not take a built picture, what is asked for of that lot afterwards is the game's.
+//!
 //! Since 0.3.3 a built file is handed over through `TextureFileRead` too. The game's classic
 //! graphics draw every unit and building from one sheet for each terrain
 //! (`Art\hd\classic\classic_<era>.png`, a picture of palette entries), and the game reads that
@@ -162,16 +169,20 @@ fn ask(routine: Routine, path: *const c_char, flags: u32) -> Place {
 
 /// The built file to pass on in place of what the game asks for, where one is to be handed
 /// over (`swap.rs`); nothing otherwise, and nothing if anything goes wrong in finding out.
-fn ours(path: *const c_char) -> Option<crate::swap::Ours> {
-    if !crate::swap::active() {
+///
+/// `picture`: the file is a picture (`StbiLoad`, `TextureFileRead`). A lot's pictures are loaded
+/// one after another, and while one is being loaded the lot's other files wait for it here, so
+/// that they can follow how it went (`swap::ours`).
+fn ours(path: *const c_char, picture: bool) -> Option<crate::swap::Ours> {
+    if !crate::swap::any() {
         return None;
     }
-    quietly(|| crate::swap::ours(&unsafe { c_bytes(path) })).flatten()
+    quietly(|| crate::swap::ours(&unsafe { c_bytes(path) }, picture)).flatten()
 }
 
 /// Writes down that a request was handed a built file, and counts how it went.
-fn handed(place: Place, taken: bool) {
-    crate::swap::went(taken);
+fn handed(place: Place, ours: crate::swap::Ours, taken: bool) {
+    quietly(|| ours.went(taken));
     quietly(|| {
         if let Some(r) = record().as_mut() {
             r.handed(place, taken);
@@ -196,19 +207,60 @@ pub fn mark(text: &str) {
     });
 }
 
+/// Whether a path of the game's ends in `_wall.bin`, whatever its case: a cheap first look, so
+/// that the hook on the game's file opening does nothing more for any other file.
+///
+/// # Safety
+///
+/// `path` is null or points at a string that ends in a zero byte.
+unsafe fn ends_like_wall_table(path: *const c_char) -> bool {
+    const END: &[u8] = b"_wall.bin";
+    if path.is_null() {
+        return false;
+    }
+    let mut length = 0;
+    while length < MOST_PATH && unsafe { *path.add(length) } != 0 {
+        length += 1;
+    }
+    length >= END.len() && (0..END.len()).all(|i| (unsafe { *path.add(length - END.len() + i) } as u8).eq_ignore_ascii_case(&END[i]))
+}
+
+/// Since 0.4.0: a tileset's wall table is the first of its files the game asks for when a match
+/// is about to load, before the map begins to load (`GameMapInit`). The game holds the map's
+/// path by then, so this is where the terrain is decided (`swap::terrain_begins`): the three
+/// tables must already be the right ones.
+fn terrain_begins(path: *const c_char) {
+    if !unsafe { ends_like_wall_table(path) } || !crate::swap::wanted() {
+        return;
+    }
+    quietly(|| {
+        if !crate::swap::is_wall_table(&crate::swap::normal(&unsafe { c_bytes(path) })) {
+            return;
+        }
+        let at = MAP_PATH_AT.load(Ordering::Relaxed);
+        let map = if at == 0 { None } else { Some(unsafe { c_bytes(at as *const c_char) }) };
+        let terrain = crate::swap::terrain_begins(map.as_deref());
+        // the plugin's own file, no loader call
+        if crate::journal::on() {
+            crate::journal::note(crate::journal::Area::Match, &format!("a tileset's tables are asked for: {terrain}"));
+        }
+    });
+}
+
 unsafe extern "system" fn open_hook(archive: *mut c_void, path: *const c_char, flags: u32, handle_out: *mut *mut c_void) -> u32 {
     let next = NEXT_OPEN.load(Ordering::Acquire);
     if next.is_null() {
         return 0;
     }
+    terrain_begins(path);
     let place = ask(Routine::Open, path, flags);
     let next = unsafe { core::mem::transmute::<*mut c_void, OpenFn>(next) };
-    if let Some(ours) = ours(path) {
+    if let Some(ours) = ours(path, false) {
         // the built file by its whole path, which the game's routine takes as it is; should
         // the game not take it, it gets its own file after all
         let answered = unsafe { next(archive, ours.path(), flags, handle_out) };
         let taken = answered & 0xFF != 0;
-        handed(place, taken);
+        handed(place, ours, taken);
         if taken {
             answer(place, true, None);
             return answered;
@@ -227,11 +279,11 @@ unsafe extern "C" fn texture_hook(path: *const c_char, size_out: *mut usize) -> 
     }
     let place = ask(Routine::Texture, path, 0);
     let next = unsafe { core::mem::transmute::<*mut c_void, TextureFn>(next) };
-    if let Some(ours) = ours(path) {
+    if let Some(ours) = ours(path, true) {
         // since 0.3.3: the classic sheet comes this way (the file's bytes as they are); should
         // the game's routine not find the built one, it reads its own after all
         let data = unsafe { next(ours.path(), size_out) };
-        handed(place, !data.is_null());
+        handed(place, ours, !data.is_null());
         if !data.is_null() {
             let size = if size_out.is_null() { None } else { Some(unsafe { *size_out } as u32) };
             answer(place, true, size);
@@ -294,7 +346,9 @@ fn real_name(path: *const c_char) -> Option<std::ffi::CString> {
 /// hands one over when the game asks for it. If the plugin only asked for another file, the
 /// sheet got ready would stay in memory beside the built one, and the 32-bit game has no room
 /// for that (the failed loading of 2026-12-06). Asked for and freed, it is gone. Where nothing
-/// was got ready this loads the picture for nothing, which costs time and no room.
+/// was got ready this loads the picture for nothing, which costs time and no room. A game
+/// started through a link is asked under both of its folder's names (since 0.4.1), so there
+/// one of the two is always loaded for nothing.
 ///
 /// # Safety
 ///
@@ -326,10 +380,15 @@ unsafe extern "C" fn picture_hook(path: *const c_char, wide: *mut i32, high: *mu
     let real = real_name(path);
     let asked = real.as_ref().map_or(path, |real| real.as_ptr());
     let mut pixels = core::ptr::null_mut();
-    if let Some(ours) = ours(path) {
+    if let Some(ours) = ours(path, true) {
         unsafe { give_back(next, asked, wanted) };
+        if real.is_some() {
+            // since 0.4.1: and under the name the game asked by. The loader knows a sheet it
+            // got ready by the name it was last asked for by, which may be either
+            unsafe { give_back(next, path, wanted) };
+        }
         pixels = unsafe { next(ours.path(), wide, high, channels, wanted) };
-        handed(place, !pixels.is_null());
+        handed(place, ours, !pixels.is_null());
     }
     if pixels.is_null() {
         pixels = unsafe { next(asked, wide, high, channels, wanted) };
@@ -498,11 +557,12 @@ pub fn hooks_in(h: &W2rHost) -> Vec<Result<String, String>> {
 }
 
 /// Whether every routine a handing over needs is hooked: the opening of a description, the
-/// loading of a picture, and the map's loading that decides. With one of them missing a map
-/// would get a description of one sheet and the picture of another.
+/// loading of a picture, the reading of a classic sheet, and the map's loading that decides.
+/// With one of them missing a map would get a description of one sheet and the picture of
+/// another.
 pub fn all_in() -> bool {
     let made = HOOKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    hooked() && [OPEN, PICTURE, MAP_INIT].iter().all(|name| made.iter().any(|(hooked, _)| hooked == name))
+    hooked() && [OPEN, TEXTURE, PICTURE, MAP_INIT].iter().all(|name| made.iter().any(|(hooked, _)| hooked == name))
 }
 
 /// Takes the hooks out again. Main thread only.

@@ -47,6 +47,19 @@
 //! them (`StbiLoad`, see `reads.rs`). It is the look before a version that hands the game
 //! Warcraft I's units on the port's maps in single player (Maxx444, 2026-12-06: units first).
 //! That only looks too.
+//!
+//! **Since 0.4.0 the terrain is handed over too**, by the kind of map (`swap.rs`; Maxx444,
+//! 2026-12-07): a forest or swamp map follows the tileset chosen on the setup screen (Warcraft
+//! I's forest and swamp, and the forest in Warcraft II's colours for Winter and Wasteland), and
+//! a dungeon map is the dungeon whatever was chosen. With that the port needs no changed file
+//! of the game's.
+//!
+//! 0.4.1 is for what Maxx444's first matches with 0.4.0 showed (2026-12-09: from the fourth map
+//! loaded in one launch the units were pieces of other pictures). The game was short of memory
+//! because sheets the loader had got ready under the game folder's other name were never taken
+//! (`reads.rs`), and a built sheet the game then did not take left its description behind
+//! (`swap.rs`, `Turns`). Both are answered, and the report of a match's handing over now
+//! begins with its counts, which a long line used to lose.
 
 pub mod journal;
 pub mod logic;
@@ -654,7 +667,7 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
         ENABLED,
         true,
         "Warcraft I Rules",
-        "On maps made by the Warcraft I port, in single player: draw the units with Warcraft I's pictures where they have been built (w1r-port unit-sheets). No rule is changed yet. Uses hooks.",
+        "On maps made by the Warcraft I port, in single player: draw the units and the terrain with Warcraft I's pictures where they have been built (w1r-port unit-sheets). No rule is changed yet. Uses hooks.",
     );
     declare(
         h,
@@ -685,7 +698,7 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
     }
     // the one line of the plugin's in the loader's log: that it is there, and where its own log
     // is. With the debug log switched off there is no such line.
-    let loaded = format!("Warcraft I Port {} loaded: on its own maps in single player it hands the game built pictures of units; it changes no rule", env!("CARGO_PKG_VERSION"));
+    let loaded = format!("Warcraft I Port {} loaded: on its own maps in single player it hands the game built pictures of units and terrain; it changes no rule", env!("CARGO_PKG_VERSION"));
     match own_log {
         Ok(Some(file)) => log(h, W2R_LOG_INFO, &format!("{loaded}; its debug log is logs\\w1r-port\\{file}")),
         Ok(None) => {}
@@ -717,11 +730,11 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
             if let Some(units) = swap::report() {
                 note(Area::Match, &units);
                 match_note(Area::Match, &units);
-                if swap::active() && seen.networked != Some(false) {
+                if swap::any() && seen.networked != Some(false) {
                     log(h, W2R_LOG_WARN, "units: built pictures were handed over, and the match turns out not to be single player");
                 }
-                if swap::refused() > 0 {
-                    log(h, W2R_LOG_WARN, &units);
+                if let Some(refused) = swap::refused_line() {
+                    log(h, W2R_LOG_WARN, &refused);
                 }
             }
             // how full the game is once the map is loaded (`memory.rs`)
