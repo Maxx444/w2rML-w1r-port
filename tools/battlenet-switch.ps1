@@ -20,12 +20,21 @@
 # If the installed game is still parked under "... (stock, parked)" from the older way of
 # switching, it is given its own name back; that step asks for administrator rights.
 #
-# Three things ride along with a switch:
+# Five things ride along with a switch:
 #   - going to the copy, the Mod Loader's part in the game (x86\version.dll) is copied from the
 #     installed game if the copy's is older. The old file is kept beside it as a .bak. It is
 #     never copied the other way.
 #   - the Mod Loader app is told to look for the game through the link (cache\game_dir.txt in
 #     its folder under Saved Games), but only if what it remembers is one of the known folders.
+#   - the Mod Loader's list of pictures to read ahead (cache\load-order.txt in the same folder).
+#     The loader writes it by full path, and both games share that folder. Left as it is after a
+#     switch, the loader reads the other game's pictures ahead at every map loading, the game
+#     never takes them, and about 470 MB stay in memory each time (seen 2026-12-06: the third
+#     loading in one launch had no room left). So each game keeps its own list: the one in use is
+#     put away under the game it belongs to (load-order.main.txt, load-order.test-copy.txt) and
+#     the other game's is put back. With none to put back the loader starts a new one.
+#   - the Warcraft I Port plugin (w1r-port): switched off for Main and on for the test copy, with
+#     the Mod Loader app's own disable and enable commands.
 #   - the Battle.net account. Battle.net signs in with the first of its saved accounts, so the
 #     account picked for the game being switched to is moved to the front of that list
 #     (Battle.net.config, kept as Battle.net.config.before-switch first). The picks are asked for
@@ -41,6 +50,8 @@ param(
     [string]$BnetApp = 'C:\Program Files (x86)\Battle.net\Battle.net Launcher.exe',
     [string]$AgentDb = "$env:ProgramData\Battle.net\Agent\product.db",
     [string]$Picks = "$env:LOCALAPPDATA\W2R-switch\accounts.txt",
+    # The Mod Loader app, for switching a plugin on and off. Where it is left out: the installed game's.
+    [string]$Loader = '',
     [switch]$Yes,
     # Set by switch-game.cmd, so that its window closes once the work has moved to a new one.
     [switch]$FromCmd,
@@ -50,6 +61,9 @@ param(
 
 $Parked = "$Install (stock, parked)"
 $CopyAside = "$Copy (set aside)"
+if (-not $Loader) { $Loader = Join-Path $Install 'mods\W2R Mod Loader\w2r-loader.exe' }
+# The plugin that is on in the test copy and off in Main.
+$PortPlugin = 'w1r-port'
 
 # ---------------------------------------------------------------- folders and the link
 
@@ -210,6 +224,125 @@ function Set-LoaderGameFolder {
     return "Mod Loader app: now looks for the game in $Target"
 }
 
+# ---------------------------------------------------------------- the list of pictures read ahead
+
+# The kept list's name for a game ('stock' or 'copy').
+function Get-KeptListName {
+    param([string]$Game)
+    if ($Game -eq 'copy') { return 'load-order.test-copy.txt' }
+    return 'load-order.main.txt'
+}
+
+# Whose pictures a list names, by the game folders' own names: 'stock', 'copy', 'both', or
+# 'neither' (paths through the link, a plugin's own files, or an empty list). Each line is a
+# number, a tab and a full path.
+function Get-ListGame {
+    param([string]$File, [string]$Install, [string]$Copy)
+    $stock = $false
+    $copied = $false
+    foreach ($line in [IO.File]::ReadAllLines($File)) {
+        $path = @($line -split "`t")[-1].Trim()
+        if ($path.StartsWith($Install.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $stock = $true }
+        if ($path.StartsWith($Copy.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $copied = $true }
+    }
+    if ($stock -and $copied) { return 'both' }
+    if ($stock) { return 'stock' }
+    if ($copied) { return 'copy' }
+    return 'neither'
+}
+
+# Gives the game being switched to its own list of pictures to read ahead, and puts the one in
+# use away under the game it belongs to. $From is the game in use before the switch ('stock',
+# 'copy', or nothing where that could not be told). Says what it did.
+#
+# Whose list it is: what its paths say comes first. A list that names neither game folder
+# (paths through the link) is taken for the game that was in use. A list nobody can place is
+# set aside as load-order.set-aside.txt, never deleted, and the loader starts a new one.
+function Switch-ReadAheadList {
+    param([string]$Root, [string]$From, [string]$To, [string]$Install, [string]$Copy)
+    $cache = Join-Path $Root 'cache'
+    if (-not (Test-Path -LiteralPath $cache -PathType Container)) { return 'Read-ahead list: the Mod Loader has no cache folder yet. Nothing changed.' }
+    $inUse = Join-Path $cache 'load-order.txt'
+    $names = @{ stock = 'Main'; copy = 'Test copy' }
+    $did = @()
+    if (Test-Path -LiteralPath $inUse) {
+        $owner = Get-ListGame $inUse $Install $Copy
+        if ($owner -eq 'neither') { $owner = $From }
+        if ($owner -eq $To) { return "Read-ahead list: the one in use is $($names[$To])'s already. Left as it is." }
+        if ($owner -in @('stock', 'copy')) {
+            $kept = Join-Path $cache (Get-KeptListName $owner)
+            Move-Item -LiteralPath $inUse -Destination $kept -Force -ErrorAction Stop
+            $did += "$($names[$owner])'s was put away as $(Split-Path $kept -Leaf)"
+        } else {
+            $aside = Join-Path $cache 'load-order.set-aside.txt'
+            Move-Item -LiteralPath $inUse -Destination $aside -Force -ErrorAction Stop
+            $did += "the one in use could not be placed and was set aside as $(Split-Path $aside -Leaf)"
+        }
+    }
+    $mine = Join-Path $cache (Get-KeptListName $To)
+    if (Test-Path -LiteralPath $mine) {
+        $other = 'stock'
+        if ($To -eq 'stock') { $other = 'copy' }
+        if ((Get-ListGame $mine $Install $Copy) -in @($other, 'both')) {
+            $did += "$(Split-Path $mine -Leaf) names the other game's files and was left where it is"
+        } else {
+            Move-Item -LiteralPath $mine -Destination $inUse -ErrorAction Stop
+            $did += "$($names[$To])'s was put back"
+        }
+    } else {
+        $did += "$($names[$To]) has none kept, so the loader starts a new one (the first map loads about half a second slower)"
+    }
+    return 'Read-ahead list: ' + ($did -join '; ') + '.'
+}
+
+# One line for the status view: whose list is in use and which are kept.
+function Get-ReadAheadState {
+    param([string]$Root, [string]$Active, [string]$Install, [string]$Copy)
+    $cache = Join-Path $Root 'cache'
+    $inUse = Join-Path $cache 'load-order.txt'
+    $names = @{ stock = "Main's files"; copy = "the Test copy's files"; both = "both games' files"; neither = 'no game folder (paths through the link, or none)' }
+    $kept = @('stock', 'copy' | Where-Object { Test-Path -LiteralPath (Join-Path $cache (Get-KeptListName $_)) } | ForEach-Object { Get-KeptListName $_ })
+    $tail = ''
+    if ($kept.Count -gt 0) { $tail = "   (kept: $($kept -join ', '))" }
+    if (-not (Test-Path -LiteralPath $inUse)) { return "  Read-ahead list in use: none, the loader starts a new one$tail" }
+    $owner = Get-ListGame $inUse $Install $Copy
+    $line = "  Read-ahead list in use: names $($names[$owner])$tail"
+    $wrong = ($owner -eq 'both') -or ($owner -in @('stock', 'copy') -and $Active -in @('stock', 'copy') -and $owner -ne $Active)
+    if ($wrong) { $line += "`n    That is not the game in use: memory fills with every map loaded. Run the switch to this game again to put it right." }
+    return $line
+}
+
+# ---------------------------------------------------------------- the Warcraft I Port plugin
+
+# Whether a plugin is switched on in the Mod Loader's settings: $true, $false, or nothing where
+# it is not installed or the settings cannot be read.
+function Get-PluginOn {
+    param([string]$Root, [string]$Id)
+    $file = Join-Path $Root 'config\state.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    try { $state = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { return $null }
+    if ($null -eq $state.plugins) { return $null }
+    $entry = $state.plugins.PSObject.Properties[$Id]
+    if ($null -eq $entry) { return $null }
+    return [bool]$entry.Value.enabled
+}
+
+# Switches a plugin on or off with the Mod Loader app's own command. Says what it did.
+function Set-PluginOn {
+    param([string]$Loader, [string]$Root, [string]$Id, [bool]$On)
+    $word = 'off'
+    if ($On) { $word = 'on' }
+    $now = Get-PluginOn $Root $Id
+    if ($null -eq $now) { return "Plugin ${Id}: not installed, or the Mod Loader's settings could not be read. Nothing changed." }
+    if ($now -eq $On) { return "Plugin ${Id}: already $word." }
+    if (-not (Test-Path -LiteralPath $Loader)) { return "Plugin ${Id}: NOT switched $word, the Mod Loader app was not found at $Loader" }
+    $command = 'disable'
+    if ($On) { $command = 'enable' }
+    $said = (& $Loader --root $Root $command $Id 2>&1 | Out-String).Trim()
+    if ((Get-PluginOn $Root $Id) -ne $On) { return "Plugin ${Id}: NOT switched $word. The Mod Loader app said: $said" }
+    return "Plugin ${Id}: switched $word."
+}
+
 # ---------------------------------------------------------------- Battle.net accounts
 
 # The accounts Battle.net has saved, in its order. The first is the one it signs in with.
@@ -313,7 +446,8 @@ function Show-State {
     if (-not (Test-Path -LiteralPath $Install)) { $stockAt = $Parked }
     $record = Get-BattleNetFolder $AgentDb @($Link, $Copy, $Install, $Parked)
     $setUp = Test-SamePath $record $Link
-    switch (Get-ActiveGame $Install $Parked $Copy $Link $AgentDb) {
+    $active = Get-ActiveGame $Install $Parked $Copy $Link $AgentDb
+    switch ($active) {
         'stock' { Write-Host 'In use now: Main (the installed game).' -ForegroundColor Cyan }
         'copy' { Write-Host 'In use now: Test copy.' -ForegroundColor Cyan }
         default { Write-Host 'In use now: this script cannot tell.' -ForegroundColor Yellow }
@@ -341,6 +475,17 @@ function Show-State {
     $file = Join-Path $Root 'cache\game_dir.txt'
     if (Test-Path -LiteralPath $file) {
         Write-Host "  The Mod Loader app looks for the game in: $(([IO.File]::ReadAllText($file)).Trim())"
+    }
+    if (Test-Path -LiteralPath (Join-Path $Root 'cache') -PathType Container) {
+        try { Write-Host (Get-ReadAheadState $Root $active $Install $Copy) } catch { Write-Host "  Read-ahead list: could not be read: $($_.Exception.Message)" }
+    }
+    $on = Get-PluginOn $Root $PortPlugin
+    if ($null -ne $on) {
+        $word = 'off'
+        if ($on) { $word = 'on' }
+        $line = "  Warcraft I Port plugin: $word"
+        if (($active -eq 'stock' -and $on) -or ($active -eq 'copy' -and -not $on)) { $line += '   (meant to be off in Main and on in the test copy: the next switch puts it right)' }
+        Write-Host $line
     }
     $picked = Read-Picks $Picks
     if ($null -eq $picked) { Write-Host '  Battle.net accounts: not picked yet.' }
@@ -464,6 +609,9 @@ $global:W2RSwitchHandedOver = $false
 . {
     $candidates = @($Link, $Copy, $Install, $Parked)
     $record = Get-BattleNetFolder $AgentDb $candidates
+    # The game in use before anything is changed: the read-ahead list in use is taken for its own.
+    $before = Get-ActiveGame $Install $Parked $Copy $Link $AgentDb
+    if ($before -notin @('stock', 'copy')) { $before = '' }
     $unpark = (Test-Path -LiteralPath $Parked) -and -not (Test-Path -LiteralPath $Install)
     $locate = -not (Test-SamePath $record $Link)
     # Which folder has to be gone for a minute so that Battle.net offers "Locate the game".
@@ -479,7 +627,8 @@ $global:W2RSwitchHandedOver = $false
         Write-Host "$Why Asking Windows for administrator rights..."
         $arguments = @('-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-To', $To, '-Yes',
             '-Install', "`"$Install`"", '-Copy', "`"$Copy`"", '-Link', "`"$Link`"", '-Root', "`"$Root`"",
-            '-BnetConfig', "`"$BnetConfig`"", '-BnetApp', "`"$BnetApp`"", '-AgentDb', "`"$AgentDb`"", '-Picks', "`"$Picks`"")
+            '-BnetConfig', "`"$BnetConfig`"", '-BnetApp', "`"$BnetApp`"", '-AgentDb', "`"$AgentDb`"", '-Picks', "`"$Picks`"",
+            '-Loader', "`"$Loader`"")
         try {
             Start-Process powershell -Verb RunAs -ArgumentList $arguments -ErrorAction Stop
         } catch {
@@ -601,6 +750,18 @@ $global:W2RSwitchHandedOver = $false
     } catch {
         Write-Host "Mod Loader app: could not be told where the game is: $($_.Exception.Message)" -ForegroundColor Yellow
     }
+    try {
+        Write-Host (Switch-ReadAheadList $Root $before $To $Install $Copy)
+    } catch {
+        Write-Host "Read-ahead list: could not be changed: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host '  If the game freezes or shows a texture error after a few maps, close it and start it again.'
+    }
+    try {
+        $said = Set-PluginOn $Loader $Root $PortPlugin ($To -eq 'copy')
+        if ($said -like '*NOT switched*') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
+    } catch {
+        Write-Host "Plugin ${PortPlugin}: could not be switched: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
 
     $picked = Read-Picks $Picks
     if ($null -ne $picked -and $picked[$To]) {
@@ -636,7 +797,7 @@ while ($true) {
     Write-Host ''
     Write-Host '---------------------------------------------------------------- again'
     $again = @{ To = 'other'; Install = $Install; Copy = $Copy; Link = $Link; Root = $Root; BnetConfig = $BnetConfig
-        BnetApp = $BnetApp; AgentDb = $AgentDb; Picks = $Picks; FromCmd = $FromCmd; Trial = $Trial }
+        BnetApp = $BnetApp; AgentDb = $AgentDb; Picks = $Picks; Loader = $Loader; FromCmd = $FromCmd; Trial = $Trial }
     & $PSCommandPath @again
     # That run closes the window itself on "y". It comes back here if it stopped before its own
     # question (a "n" to the switch, or nothing to switch), or if its work moved to a new window.
