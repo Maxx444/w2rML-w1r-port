@@ -24,6 +24,14 @@
 //! into a copy of the classic sheet of each terrain the port's maps use (`classic_sheets`):
 //! both graphics show Warcraft I's art (asked for by Maxx444, 2026-12-06).
 //!
+//! The shots of the units converted (the arrow, the catapults' stone, where it lands) are
+//! sprites like any other, in the shared sheets of each terrain (`units_common_<era>`) and in
+//! the classic sheets, and get Warcraft I's pictures the same way (`SHOTS`; asked for by
+//! Maxx444, 2026-12-06). The game draws a shot with the middle of its classic sprite's canvas
+//! on the shot's place (read from the game's program the same day: the routine that draws a
+//! standing unit draws the shots too), so a shot is given Warcraft I's own canvas doubled, and
+//! nothing of Warcraft I's larger pictures is cut or shrunk.
+//!
 //! A sheet is packed afresh: every frame that stays is copied from the game's sheet, the frames
 //! of the units that go are left out, Warcraft I's are added, and all of them are laid out again.
 //! The game's sheets are at most 8192 pixels a side, which is as far as some graphics cards go,
@@ -97,11 +105,52 @@ struct Building {
     one_picture: bool,
 }
 
-/// The terrains the port's maps with buildings use: Warcraft I's name for its sheets, Warcraft
-/// II's name for its own, and what Warcraft II puts before a building's name there. Forest
-/// levels take Warcraft II's forest and swamp levels its second swamp (`xswamp`). The dungeons
-/// take the place Warcraft II calls `swamp`, and no dungeon level has a building.
-const TERRAINS: &[(&str, &str, &str)] = &[("forest", "forest", ""), ("swamp", "xswamp", "x_")];
+/// The Warcraft II terrains a map of the port's can be shown in, and whose pictures Warcraft I
+/// draws its buildings and shots with there: Warcraft I's name for its sheets, then Warcraft
+/// II's name for its own (`units_<group>_<era>`). Forest levels take Warcraft II's forest and
+/// swamp levels its second swamp (`xswamp`). Warcraft I has no winter and no wasteland: there
+/// the forest's buildings stand (as the terrain is the forest's, in that tileset's colours).
+/// `swamp` is Warcraft II's name for its wasteland, where the dungeons are shown too; no dungeon
+/// level has a building.
+const TERRAINS: &[(&str, &str)] = &[("forest", "forest"), ("swamp", "xswamp"), ("forest", "winter"), ("forest", "swamp")];
+
+/// The name Warcraft II gives a building's sprite on a terrain: the forest's are plain, the
+/// second swamp's begin with `x_`, the winter's with `s_`. The wasteland has sprites of its own
+/// for a few (`l_`) and draws the rest from the forest's files, out of its own sheets.
+fn stem_in(era: &str, stem: &str) -> String {
+    match era {
+        "xswamp" => format!("x_{stem}"),
+        "winter" => format!("s_{stem}"),
+        "swamp" if matches!(stem, "farm" | "lmill" | "mine") => format!("l_{stem}"),
+        _ => stem.to_string(),
+    }
+}
+
+/// What the units this tool converts shoot, and where a catapult's shot lands: a name, Warcraft
+/// II's sprite (`Art\Unit\Other\<w2>.grp`), Warcraft I's (`data/art/unit/other/<w1>.grp`), and
+/// which of Warcraft I's frames each of Warcraft II's takes.
+///
+/// Both games keep a shot as five pictures, one for each way it can fly from up to down (the
+/// game turns them over for the other three), and where a shot has more than five they are
+/// rows of five. Warcraft I has one arrow, which its Archer and its Spearman both shoot. The
+/// Spearman stands in the Troll Axethrower's place, whose axe turns through three rows: each
+/// row gets the arrow, so it flies straight. The catapults' stone is three rows in both games,
+/// small to large. The Human Catapult stands in the Ballista's place, whose bolt is one row:
+/// it gets the stone's middle row. Where either lands is six pictures in both.
+const SHOTS: &[Shot] = &[
+    Shot { key: "arrow", w2: "arrow", w1: "arrow", from: |frame| frame },
+    Shot { key: "spear", w2: "axe", w1: "arrow", from: |frame| frame % 5 },
+    Shot { key: "catapult stone", w2: "stone", w1: "stone", from: |frame| frame },
+    Shot { key: "human catapult stone", w2: "bolt", w1: "stone", from: |frame| 5 + frame },
+    Shot { key: "catapult hit", w2: "cathit", w1: "cathit", from: |frame| frame },
+];
+
+struct Shot {
+    key: &'static str,
+    w2: &'static str,
+    w1: &'static str,
+    from: fn(usize) -> usize,
+}
 
 /// The name of the file the plugin reads to know what was built from what.
 pub const STAMP: &str = "built.txt";
@@ -113,9 +162,21 @@ fn side_name(side: Side) -> &'static str {
 /// Whether a frame's name is one of the sprite `stem`'s: `grunt_12`, or `grunt_12_team` in a
 /// mask sheet. `peon_3` is the peon's and not `peong_3`.
 pub fn belongs(name: &str, stem: &str) -> bool {
-    let Some(rest) = name.strip_prefix(stem).and_then(|rest| rest.strip_prefix('_')) else { return false };
-    let number = rest.strip_suffix("_team").unwrap_or(rest);
-    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    frame_of(name, stem).is_some()
+}
+
+/// Which of a sprite's frames a sheet's name is: `<stem>_<n>`, its mask `<stem>_<n>_team`, or
+/// one picture of a frame the game plays as a short loop, `<stem>_<n>_f<k>` (the winter
+/// church's lit windows).
+pub fn frame_of(name: &str, stem: &str) -> Option<usize> {
+    let rest = name.strip_prefix(stem)?.strip_prefix('_')?;
+    let rest = rest.strip_suffix("_team").unwrap_or(rest);
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let number = match rest.split_once("_f") {
+        Some((number, step)) if digits(step) => number,
+        _ => rest,
+    };
+    if digits(number) { number.parse().ok() } else { None }
 }
 
 /// One name a frame goes by, and where the frame's picture sits on its full canvas.
@@ -459,7 +520,8 @@ pub fn build(root: &Path, w2_data: &Path, only: Option<&str>, out: &Path) -> Res
     }
     if only.is_none() {
         buildings(root, w2_data, &listed, out, &mut stamp, &mut classics)?;
-        classic_sheets(w2_data, out, &classics, &mut stamp)?;
+        shots(root, w2_data, out, &mut stamp, &mut classics)?;
+        terrain(root, w2_data, out, &classics, &mut stamp)?;
     }
     // the units' card pictures (the face in the selection panel and on a train button), when
     // everything is built: copies of the game's four portrait sheets with Warcraft I's
@@ -483,7 +545,9 @@ pub fn build(root: &Path, w2_data: &Path, only: Option<&str>, out: &Path) -> Res
 
 /// The buildings: for each terrain and each of the game's three groups of sheets there
 /// (`units_human_<era>`, `units_orc_<era>`, `units_common_<era>`), a copy with Warcraft I's
-/// buildings of that terrain in the stock buildings' frames, and a lot in the stamp.
+/// buildings of that terrain in the stock buildings' frames, and a lot in the stamp. The shared
+/// group's copy also gets the shots (`SHOTS`), each on the HD canvas of Warcraft I's classic
+/// canvas doubled, and is the one copy made for the dungeons' terrain.
 ///
 /// A building that stands on fewer cells in Warcraft I than in Warcraft II (the Town Hall, 3 for
 /// 4; the Blacksmith, 2 for 3) is given Warcraft I's ground by the port's maps. The game places
@@ -498,7 +562,7 @@ pub fn build(root: &Path, w2_data: &Path, only: Option<&str>, out: &Path) -> Res
 /// classic pictures (`classicart.rs`), on the canvas of its ground.
 fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path, stamp: &mut String, classics: &mut Vec<Classic>) -> Result<(), AnyError> {
     let hd = &w2_data.join("Art").join("hd");
-    for &(w1_terrain, era, before) in TERRAINS {
+    for &(w1_terrain, era) in TERRAINS {
         let terrain = unitart::Terrain::read(root, w1_terrain)?;
         for group in ["human", "orc", "common"] {
             let base = format!("units_{group}_{era}");
@@ -506,14 +570,23 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
             let (mut pictures, mut masks, mut gone, mut keys, mut cut, mut smaller) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
             let (mut classic, mut regrounded, mut classic_smaller) = (Vec::new(), Vec::new(), Vec::new());
             for b in BUILDINGS.iter().filter(|b| b.group == group) {
-                let stem = format!("{before}{}", b.w2.1);
+                let stem = stem_in(era, b.w2.1);
                 let entry = &listed["sprites"][format!("art/unit/{}/{stem}.grp", b.w2.0)];
                 if entry["atlas"].as_str() != Some(&format!("{group}_era")) || entry["prefix"].as_str() != Some(&format!("{stem}_")) {
                     return Err(format!("sprites.json does not list art/unit/{}/{stem}.grp in {group}_era as {stem}_ (it says {entry}), so this tool does not know its place", b.w2.0).into());
                 }
-                let theirs = stock[0].frames.keys().filter(|n| belongs(n, &stem)).count();
-                if theirs != 2 {
-                    return Err(format!("{base}_sprites: the game has {theirs} frames of {stem}, and this tool knows what to do with 2").into());
+                // every name the game's sheet has for each of the two frames: one, or the
+                // pictures of a short loop, which all get Warcraft I's one picture
+                let mut frame_names: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+                for name in stock[0].frames.keys() {
+                    match frame_of(name, &stem) {
+                        Some(frame) if frame < 2 => frame_names[frame].push(name.clone()),
+                        Some(frame) => return Err(format!("{base}_sprites: the game has a frame {frame} of {stem}, and this tool knows what to do with 2 frames").into()),
+                        None => {}
+                    }
+                }
+                if frame_names.iter().any(Vec::is_empty) {
+                    return Err(format!("{base}_sprites: the game does not have both frames of {stem}, and this tool knows what to do with 2").into());
                 }
                 // Warcraft II's frame 0 is the finished building, 1 the building being built
                 let sources: [(String, usize); 2] =
@@ -522,7 +595,7 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
                 // the Orc Barracks' tusks) is drawn smaller, both pictures alike, so that nothing
                 // of it is cut (Maxx444, 2026-12-06).
                 let sources = sources.map(|(file, index)| (format!("data/art/unit/{}/{file}", b.w1.0), index));
-                let stock_canvas = stock[0].frames[&format!("{stem}_0")].1.canvas;
+                let stock_canvas = stock[0].frames[&frame_names[0][0]].1.canvas;
                 let (cells, stock_cells) = (unitart::Terrain::cells(root, &sources[0].0)?, (stock_canvas.0.saturating_sub(122) + 108) / 216);
                 let own_ground = cells != stock_cells;
                 let mut players = Vec::new();
@@ -533,12 +606,13 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
                 }
                 for (target, (sprite, index)) in sources.iter().enumerate() {
                     let name = format!("{stem}_{target}");
-                    let canvas = if own_ground { canvas } else { stock[0].frames[&name].1.canvas };
+                    let canvas = if own_ground { canvas } else { stock[0].frames[&frame_names[target][0]].1.canvas };
                     let (picture, mask, was_cut) = terrain.frame(root, sprite, *index, canvas.0, per_w1_pixel)?;
                     if was_cut {
                         cut.push(name.clone());
                     }
-                    pictures.push(Piece { names: vec![Named { name: name.clone(), at: picture.at, canvas, trimmed: true }], picture: picture.picture });
+                    let names = frame_names[target].iter().map(|name| Named { name: name.clone(), at: picture.at, canvas, trimmed: true }).collect();
+                    pictures.push(Piece { names, picture: picture.picture });
                     players.push(mask.is_some());
                     if let Some(mask) = mask {
                         masks.push(Piece { names: vec![Named { name: format!("{name}_team"), at: mask.at, canvas, trimmed: true }], picture: mask.picture });
@@ -574,9 +648,33 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
                 gone.push(stem);
                 keys.push(b.key);
             }
+            for shot in SHOTS.iter().filter(|_| group == "common") {
+                let entry = &listed["sprites"][format!("art/unit/other/{}.grp", shot.w2)];
+                if entry["atlas"].as_str() != Some("common_era") || entry["prefix"].as_str() != Some(&format!("{}_", shot.w2)) {
+                    return Err(format!("sprites.json does not list art/unit/other/{}.grp in common_era as {0}_ (it says {entry}), so this tool does not know its place", shot.w2).into());
+                }
+                let theirs = stock[0].frames.keys().filter(|n| belongs(n, shot.w2)).count();
+                if theirs == 0 {
+                    return Err(format!("{base}_sprites: the game has no frames of {}", shot.w2).into());
+                }
+                let side = unitart::w2_canvas(shot_canvas(root, shot)? * 2);
+                // frames that take the same Warcraft I frame share its picture
+                let mut by_source: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+                (0..theirs).for_each(|frame| by_source.entry((shot.from)(frame)).or_default().push(frame));
+                for (source, frames) in by_source {
+                    let (placed, was_cut) = terrain.shot(root, shot.w1, source, side)?;
+                    if was_cut {
+                        cut.push(format!("{}_{}", shot.w2, frames[0]));
+                    }
+                    let names = frames.iter().map(|frame| Named { name: format!("{}_{frame}", shot.w2), at: placed.at, canvas: (side, side), trimmed: true }).collect();
+                    pictures.push(Piece { names, picture: placed.picture });
+                }
+                gone.push(shot.w2.to_string());
+                keys.push(shot.key);
+            }
             let gone: Vec<&str> = gone.iter().map(String::as_str).collect();
             println!(
-                "  buildings, {group} {era}: {} ({} pictures and {} masks from Warcraft I's {w1_terrain}; {} classic sprites){}{}{}{}",
+                "  {group} {era}: {} ({} pictures and {} masks from Warcraft I's {w1_terrain}; {} classic sprites){}{}{}{}",
                 keys.join(", "),
                 pictures.len(),
                 masks.len(),
@@ -626,9 +724,42 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
             for (name, bytes) in &classic {
                 stamp.push_str(&format!("stock\t{name}\t{bytes}\n"));
             }
-            stamp.push_str(&format!("units\t{group} {era} buildings\t{}\n", keys.join(",")));
+            stamp.push_str(&format!("units\t{group} {era}{}\t{}\n", if group == "common" { "" } else { " buildings" }, keys.join(",")));
         }
     }
+    Ok(())
+}
+
+/// The side of the square canvas Warcraft I's sprite of a shot is on.
+fn shot_canvas(root: &Path, shot: &Shot) -> Result<usize, AnyError> {
+    let sprite = format!("data/art/unit/other/{}", shot.w1);
+    let canvas = crate::classicart::OldPicture::read(root, &sprite, [0])?[0].canvas;
+    if canvas.0 != canvas.1 {
+        return Err(format!("{sprite}: a canvas of {} x {} is not square, as this tool knows a shot's", canvas.0, canvas.1).into());
+    }
+    Ok(canvas.0)
+}
+
+/// The shots' classic sprites, a lot of their own: Warcraft I's classic pictures, every pixel
+/// doubled, on Warcraft I's canvas doubled, in the place of the game's sprite files (from which
+/// the game takes the canvas it places a shot by), and for the classic sheets. One sprite
+/// serves every terrain: a shot uses none of the colours that differ between Warcraft I's
+/// terrains or its two sides.
+fn shots(root: &Path, w2_data: &Path, out: &Path, stamp: &mut String, classics: &mut Vec<Classic>) -> Result<(), AnyError> {
+    let colours = crate::classicart::Colours::read(root, w2_data, "forest", "other")?;
+    for shot in SHOTS {
+        let name = format!("Art/unit/other/{}.grp", shot.w2);
+        let file = w2_data.join("Art").join("unit").join("other").join(format!("{}.grp", shot.w2));
+        let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let (theirs, canvas) = crate::grp::Grp::head(&bytes).map_err(|e| format!("{}: {e}", file.display()))?;
+        let old = crate::classicart::OldPicture::read(root, &format!("data/art/unit/other/{}", shot.w1), (0..theirs).map(shot.from))?;
+        let ours = crate::classicart::shot(&old, &colours).map_err(|e| format!("{}: {e}", shot.key))?;
+        write_classic(out, &name, &ours)?;
+        println!("  {name}: classic sprite, {theirs} frames on {} x {} (the game's: {} x {})", ours.canvas.0, ours.canvas.1, canvas.0, canvas.1);
+        stamp.push_str(&format!("stock\t{name}\t{}\n", bytes.len()));
+        classics.push(Classic { era: None, sprite: format!("Other/{}.grp", shot.w2), frames: ours });
+    }
+    stamp.push_str(&format!("units\tshots\t{}\n", SHOTS.iter().map(|s| s.key).collect::<Vec<_>>().join(",")));
     Ok(())
 }
 
@@ -648,10 +779,6 @@ fn sheet_folder(folder: &str) -> &'static str {
         _ => "Other",
     }
 }
-
-/// The classic sheets of the terrains the port's maps use: Warcraft II's forest, its second
-/// swamp, and `swamp`, whose place the dungeons take (units only: no dungeon has a building).
-const CLASSIC_ERAS: [&str; 3] = ["forest", "xswamp", "swamp"];
 
 /// What `paint_classics` did, for the report.
 #[derive(Debug, Default, PartialEq)]
@@ -673,8 +800,9 @@ struct Painted {
 /// first (cleared: entry 0 is see-through; a place a frame that stays also uses is left alone),
 /// and each new picture takes a free place of its canvas's size, or the corner of a larger one
 /// its own sprite had (a building on Warcraft I's smaller ground), or a new place below the
-/// game's own pictures, for which the sheet grows. Frames that look alike share a place here
-/// too. Every entry is then that frame's place and its canvas's size.
+/// game's own pictures, for which the sheet grows (always so for a canvas larger than the
+/// game's own: a shot's). Frames that look alike share a place here too. Every entry is then
+/// that frame's place and its canvas's size.
 fn paint_classics(sheet: &mut crate::atlas::Indexed, doc: &mut serde_json::Value, sprites: &[&Classic]) -> Result<Painted, AnyError> {
     type Place = (usize, usize, usize, usize);
     // a canvas's size and the entries on it, row after row
@@ -702,9 +830,6 @@ fn paint_classics(sheet: &mut crate::atlas::Indexed, doc: &mut serde_json::Value
                 && (entry["sourceSize"]["w"].as_u64(), entry["sourceSize"]["h"].as_u64()) == (Some(w as u64), Some(h as u64));
             if !whole || x + w > sheet.width || y + h > sheet.height {
                 return Err(format!("frame {name} is not its sprite's whole canvas inside the picture, which is how this tool knows the classic sheets").into());
-            }
-            if sprite.frames.canvas.0 > w || sprite.frames.canvas.1 > h {
-                return Err(format!("frame {name} is {w} x {h}, too small for a canvas of {} x {}", sprite.frames.canvas.0, sprite.frames.canvas.1).into());
             }
             if going.insert(name.clone(), (x, y, w, h)).is_some() {
                 return Err(format!("frame {name} was made twice").into());
@@ -748,7 +873,8 @@ fn paint_classics(sheet: &mut crate::atlas::Indexed, doc: &mut serde_json::Value
                 Some(&at) => at,
                 None => {
                     let (_, _, w, h) = going[&name];
-                    let at = match free.get_mut(&canvas).and_then(Vec::pop).or_else(|| free.get_mut(&(w, h)).and_then(Vec::pop)) {
+                    let fits = canvas.0 <= w && canvas.1 <= h;
+                    let at = match free.get_mut(&canvas).and_then(Vec::pop).or_else(|| if fits { free.get_mut(&(w, h)).and_then(Vec::pop) } else { None }) {
                         Some(at) => at,
                         None => {
                             if next.0 + canvas.0 > sheet.width {
@@ -793,39 +919,113 @@ fn paint_classics(sheet: &mut crate::atlas::Indexed, doc: &mut serde_json::Value
     Ok(report)
 }
 
-/// The classic sheets, each a lot of its own: a copy of the game's `classic_<era>.png` with the
-/// classic sprites made here in the place of the game's frames, and of its description. They
-/// are built from the sheets of the game the tool is pointed at; a copy of the game whose
-/// classic sheets hold the port's terrain gets that terrain back with them, and in another game
-/// the plugin leaves these lots out (the sizes written down differ).
-fn classic_sheets(w2_data: &Path, out: &Path, classics: &[Classic], stamp: &mut String) -> Result<(), AnyError> {
-    for era in CLASSIC_ERAS {
-        let name = format!("Art/hd/classic/classic_{era}");
-        let stock = w2_data.join("Art").join("hd").join("classic").join(format!("classic_{era}.json"));
-        let text = std::fs::read_to_string(&stock).map_err(|e| format!("{}: {e}", stock.display()))?;
-        let mut doc: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", stock.display()))?;
-        let mut sheet = crate::atlas::Indexed::read_png(&stock.with_extension("png"))?;
-        let (wide, high) = (sheet.width, sheet.height);
-        let sprites: Vec<&Classic> = classics.iter().filter(|c| c.era.is_none_or(|e| e == era)).collect();
-        let painted = paint_classics(&mut sheet, &mut doc, &sprites).map_err(|e| format!("{}: {e}", stock.display()))?;
-        sheet.write_png(&out.join(built_name(&format!("{name}.png"))))?;
-        std::fs::write(out.join(built_name(&format!("{name}.json"))), serde_json::to_string_pretty(&doc)?)?;
-        println!(
-            "  classic_{era}: {} classic sprites in a copy of the game's sheet, {} frames as {} pictures; {wide} x {}{}",
-            sprites.len(),
-            painted.frames,
-            painted.pictures,
-            sheet.height,
-            if painted.added > 0 { format!(" (the game's: {wide} x {high}; {} rows added below)", painted.added) } else { " as the game's".to_string() }
-        );
-        for ending in ["png", "json"] {
-            let file = stock.with_extension(ending);
-            let bytes = std::fs::metadata(&file).map_err(|e| format!("{}: {e}", file.display()))?.len();
-            stamp.push_str(&format!("stock\t{name}.{ending}\t{bytes}\n"));
+/// The terrain the plugin hands the game, by the kind of map and the Warcraft II tileset the
+/// setup screen chose (since 2026-12-07): the kind of map, what is built (a name `w1r-port
+/// tileset` takes), and the Warcraft II tileset whose files it is handed in the place of.
+///
+/// An outdoor map (forest or swamp: the two share one set of map tile numbers) is shown as
+/// Warcraft I's forest under Forest, its swamp under Swamp, and the forest in Warcraft II's
+/// colours under Winter and Wasteland. A dungeon map is the dungeon whatever was chosen: its
+/// tiles have no counterparts outdoors (Maxx444, 2026-12-07: "locked to dungeon tileset").
+const LOTS: &[(&str, &str, &str)] = &[
+    ("outdoor", "forest", "forest"),
+    ("outdoor", "swamp", "swamp"),
+    ("outdoor", "winter", "winter"),
+    ("outdoor", "wasteland", "wasteland"),
+    ("dungeon", "dungeon", "forest"),
+    ("dungeon", "dungeon", "winter"),
+    ("dungeon", "dungeon", "wasteland"),
+    ("dungeon", "dungeon", "swamp"),
+];
+
+/// The name the game's sheets of units give a Warcraft II tileset (`units_human_<era>`).
+fn units_era(place: &str) -> &'static str {
+    match place {
+        "forest" => "forest",
+        "winter" => "winter",
+        "wasteland" => "swamp",
+        _ => "xswamp",
+    }
+}
+
+/// The terrain lots: for each line of `LOTS` the files of a Warcraft II tileset, built from the
+/// game's own (`tileset_into`), in a folder of their own beside the sheets of units, and a lot
+/// in the stamp that names the game's files they stand in for.
+///
+/// The classic sheet is part of the lot: the game's classic graphics draw terrain, units and
+/// fog from one picture for each tileset, so the lot's sheet is the game's with this terrain's
+/// megatiles and the classic sprites made here (every unit; the buildings of that tileset).
+///
+/// Everything is built from the game's own tilesets, so the tool must be pointed at a game
+/// whose terrain files have not been changed, and the plugin hands a lot over only in a game
+/// whose files have the sizes written down here.
+fn terrain(root: &Path, w2_data: &Path, out: &Path, classics: &[Classic], stamp: &mut String) -> Result<(), AnyError> {
+    for place in ["forest", "winter", "wasteland", "swamp"] {
+        let slot = crate::slot_named(place)?;
+        let file = w2_data.join("Art").join("bgs").join(slot.folder).join(format!("{}.vx4", slot.file));
+        let megatiles = std::fs::metadata(&file).map_err(|e| format!("{}: {e}", file.display()))?.len() / 32;
+        // files this tool wrote have the megatiles of one of Warcraft I's tilesets (327 at most)
+        if megatiles < 340 {
+            return Err(format!(
+                "{}: this is not the game's own {place} tileset (it looks like one this tool wrote). The plugin's terrain is built from the game's own: point --w2 at a game whose terrain files have not been changed",
+                file.display()
+            )
+            .into());
         }
-        stamp.push_str(&format!("units\tclassic {era}\t{} sprites\n", sprites.len()));
+    }
+    for &(class, name, place) in LOTS {
+        let slot = crate::slot_named(place)?;
+        let folder = format!("terrain-{class}-{place}");
+        let (dir, work) = (out.join(&folder), out.join(&folder).join("work"));
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        crate::tileset_into(root, name, slot, w2_data, Some(work.clone()), false).map_err(|e| format!("{name} as Warcraft II's {place}: {e}"))?;
+        let era = units_era(place);
+        let sprites: Vec<&Classic> = classics.iter().filter(|c| c.era.is_none_or(|e| e == era)).collect();
+        let in_work = |name: &str| name.split('/').fold(work.clone(), |path, part| path.join(part));
+        let mut report = String::new();
+        for name in crate::slot_files(slot) {
+            let made = in_work(&name);
+            if name.starts_with("Art/hd/classic/classic_") {
+                if name.ends_with(".png") {
+                    report = classic_sheet(&made, &dir.join(built_name(&name)), &sprites)?;
+                }
+            } else {
+                std::fs::rename(&made, dir.join(built_name(&name))).map_err(|e| format!("{}: {e}", made.display()))?;
+            }
+            let stock = name.split('/').fold(w2_data.to_path_buf(), |path, part| path.join(part));
+            let bytes = std::fs::metadata(&stock).map_err(|e| format!("{}: {e}", stock.display()))?.len();
+            stamp.push_str(&format!("stock\t{name}\t{bytes}\n"));
+        }
+        std::fs::remove_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+        stamp.push_str(&format!("terrain\t{class}\t{place}\t{folder}\n"));
+        println!("  terrain, {class} maps under {place}: Warcraft I's {name}, {} files in {folder}; {report}", crate::slot_files(slot).len());
     }
     Ok(())
+}
+
+/// A terrain lot's classic sheet: the sheet `tileset_into` wrote (the game's own with this
+/// terrain's megatiles in it, at `made`, its description beside it) with the classic sprites
+/// made here in the place of the game's frames, written to `to` with its description beside it.
+/// Returns a line for the report.
+fn classic_sheet(made: &Path, to: &Path, sprites: &[&Classic]) -> Result<String, AnyError> {
+    let json = made.with_extension("json");
+    let text = std::fs::read_to_string(&json).map_err(|e| format!("{}: {e}", json.display()))?;
+    let mut doc: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", json.display()))?;
+    let mut sheet = crate::atlas::Indexed::read_png(made)?;
+    let (wide, high) = (sheet.width, sheet.height);
+    let painted = paint_classics(&mut sheet, &mut doc, sprites).map_err(|e| format!("{}: {e}", made.display()))?;
+    sheet.write_png(to)?;
+    std::fs::write(to.with_extension("json"), serde_json::to_string_pretty(&doc)?)?;
+    Ok(format!(
+        "classic sheet with {} classic sprites, {} frames as {} pictures, {wide} x {}{}",
+        sprites.len(),
+        painted.frames,
+        painted.pictures,
+        sheet.height,
+        if painted.added > 0 { format!(" (the game's: {wide} x {high})") } else { String::new() }
+    ))
 }
 
 /// Writes a classic sprite under the built name of the game's file `name`, and reads it back:
@@ -892,6 +1092,7 @@ mod tests {
         assert_eq!((sheet.height, sheet.data.len(), &doc["meta"]["size"]["h"]), (4, 32, &serde_json::json!(4)));
         assert_eq!(shown(&sheet, &doc, "Orc/a.grp/indexed_0").1, [1, 0, 0, 2]);
         assert_eq!(shown(&sheet, &doc, "Orc/a.grp/indexed_1").1, [3, 3, 0, 0]);
+        assert_eq!((&doc["frames"]["Orc/a.grp/indexed_0"]["frame"]["y"], &doc["frames"]["Orc/a.grp/indexed_1"]["frame"]["y"]), (&serde_json::json!(0), &serde_json::json!(0)));
         assert_eq!(doc["frames"]["Orc/b.grp/indexed_0"]["frame"], doc["frames"]["Orc/a.grp/indexed_1"]["frame"]);
         assert_eq!(shown(&sheet, &doc, "Orc/d.grp/indexed_0").1, [4, 4, 4, 4]);
         assert_eq!(shown(&sheet, &doc, "Orc/c.grp/indexed_0").1, [9, 9, 9, 9]);
@@ -916,11 +1117,20 @@ mod tests {
         assert_eq!(shown(&sheet, &doc, "Orc/x.grp/indexed_1"), (2, vec![0, 3, 0, 0]));
         // both of the old places were cleared whole, and the sheet did not grow
         assert_eq!((sheet.height, sheet.data.iter().filter(|&&p| p == 9).count()), (4, 0));
-        // refused: fewer frames than the sheet has, more, a canvas larger than the game's frame
+        // refused: fewer frames than the sheet has, or more
         let empty = || part((0, 0), vec![None, None]);
         assert!(paint_classics(&mut sheet, &mut doc, &[&sprite((2, 2), vec![empty()])]).is_err());
         assert!(paint_classics(&mut sheet, &mut doc, &[&sprite((2, 2), vec![empty(), empty(), empty()])]).is_err());
-        assert!(paint_classics(&mut sheet, &mut doc, &[&sprite((4, 4), vec![empty(), empty()])]).is_err());
+        // a canvas larger than the game's frame (a shot's) cannot go in its old place: its two
+        // frames, which differ, get places below, the old places stay cleared
+        let large = sprite((6, 3), vec![part((4, 2), vec![Some(5), Some(6)]), part((0, 0), vec![Some(7), None])]);
+        assert_eq!(paint_classics(&mut sheet, &mut doc, &[&large]).unwrap(), Painted { frames: 2, pictures: 2, added: 6 });
+        assert_eq!(doc["frames"]["Orc/x.grp/indexed_0"]["frame"], serde_json::json!({"x": 0, "y": 4, "w": 6, "h": 3}));
+        assert_eq!(doc["frames"]["Orc/x.grp/indexed_1"]["frame"], serde_json::json!({"x": 0, "y": 7, "w": 6, "h": 3}));
+        let mut first = vec![0; 18];
+        (first[16], first[17]) = (5, 6);
+        assert_eq!(shown(&sheet, &doc, "Orc/x.grp/indexed_0"), (6, first));
+        assert_eq!((sheet.height, &doc["meta"]["size"]["h"], sheet.data[..32].iter().all(|&p| p == 0)), (10, &serde_json::json!(10), true));
         assert_eq!((sheet_folder("human"), sheet_folder("orc"), sheet_folder("other")), ("Human", "Orc", "Other"));
     }
 
@@ -930,6 +1140,29 @@ mod tests {
         assert!(belongs("peong_3", "peong") && !belongs("peong_3", "peon") && belongs("peon_3", "peon"));
         assert!(!belongs("tankero_1", "tanker") && belongs("tanker_1", "tanker"));
         assert!(!belongs("grunt_", "grunt") && !belongs("grunt_x", "grunt") && !belongs("grunt", "grunt") && !belongs("grunt_1_water", "grunt"));
+    }
+
+    #[test]
+    fn a_frame_the_game_plays_as_a_loop_is_one_frame_under_several_names() {
+        // the winter church's lit windows
+        assert_eq!(frame_of("s_church_0_f0", "s_church"), Some(0));
+        assert_eq!(frame_of("s_church_0_f2", "s_church"), Some(0));
+        assert_eq!(frame_of("s_church_0_team", "s_church"), Some(0));
+        assert_eq!(frame_of("s_church_1", "s_church"), Some(1));
+        assert_eq!(frame_of("s_church_0_f", "s_church"), None);
+        assert_eq!(frame_of("s_church_0_fx", "s_church"), None);
+        assert_eq!(frame_of("church_0", "s_church"), None);
+    }
+
+    #[test]
+    fn a_building_is_named_by_the_tileset_it_stands_in() {
+        assert_eq!(stem_in("forest", "barr"), "barr");
+        assert_eq!(stem_in("xswamp", "barr"), "x_barr");
+        assert_eq!(stem_in("winter", "church"), "s_church");
+        // the wasteland has sprites of its own for three and the forest's for the rest
+        assert_eq!((stem_in("swamp", "farm"), stem_in("swamp", "lmill"), stem_in("swamp", "mine")), ("l_farm".to_string(), "l_lmill".to_string(), "l_mine".to_string()));
+        assert_eq!(stem_in("swamp", "barr"), "barr");
+        assert_eq!((units_era("forest"), units_era("winter"), units_era("wasteland"), units_era("swamp")), ("forest", "winter", "swamp", "xswamp"));
     }
 
     #[test]
@@ -946,6 +1179,24 @@ mod tests {
         }
         // a building's frames are told from another's by the whole name, with what the terrain puts first
         assert!(belongs("x_farm_1", "x_farm") && !belongs("x_farm_1", "farm") && !belongs("l_farm_0", "farm") && belongs("farm_0", "farm"));
+    }
+
+    #[test]
+    fn every_shot_takes_the_frames_that_fly_its_way() {
+        // (Warcraft II's frames, Warcraft I's) for each shot, as both games' files have them
+        let counts = [("arrow", 5, 5), ("axe", 15, 5), ("stone", 15, 15), ("bolt", 5, 15), ("cathit", 6, 6)];
+        assert_eq!(SHOTS.len(), counts.len());
+        for (shot, (w2, ours, theirs)) in SHOTS.iter().zip(counts) {
+            assert_eq!(shot.w2, w2);
+            let from: Vec<usize> = (0..ours).map(shot.from).collect();
+            assert!(from.iter().all(|&f| f < theirs), "{w2}");
+            // a shot that flies keeps its way: Warcraft II's frame and Warcraft I's are in the
+            // same place of their rows of five
+            assert!(w2 == "cathit" || from.iter().enumerate().all(|(frame, f)| frame % 5 == f % 5), "{w2}");
+            assert!(!belongs(&format!("{w2}_0"), "mine") && SHOTS.iter().filter(|s| s.w2 == w2).count() == 1);
+        }
+        // the spear is the arrow on every turn of the axe; the bolt is the stone's middle row
+        assert_eq!(((SHOTS[1].from)(7), (SHOTS[1].from)(14), (SHOTS[3].from)(0), (SHOTS[3].from)(4)), (2, 4, 5, 9));
     }
 
     fn apart(sizes: &[(usize, usize)], at: &[(usize, usize)]) -> bool {

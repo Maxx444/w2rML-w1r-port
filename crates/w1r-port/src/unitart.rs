@@ -30,7 +30,7 @@ pub const W2_HD_PER_W1_PIXEL: f64 = 13.5;
 /// The square HD canvas Warcraft II Remastered uses for a unit whose old sprite is `pixels` wide:
 /// 6.75 HD pixels to one, plus 122 (608 for 72, 554 for the catapult's 64; read off the game's
 /// own HD sheets).
-fn w2_canvas(pixels: usize) -> usize {
+pub fn w2_canvas(pixels: usize) -> usize {
     pixels * 27 / 4 + 122
 }
 
@@ -401,12 +401,31 @@ impl Terrain {
     /// the canvas's edge.
     pub fn frame(&self, root: &Path, sprite: &str, index: usize, canvas: usize, per_w1_pixel: f64) -> Result<(Placed, Option<Placed>, bool), AnyError> {
         let (old, name) = Self::old(root, sprite, index)?;
+        self.taken(&old, &name, index, canvas, per_w1_pixel)
+    }
+
+    /// Frame `index` of a shot or a hit (`data/art/unit/other/<stem>.grp`; the sheets list
+    /// these under `common/`), at the port's usual measure, the middle of its old canvas on the
+    /// middle of a square Warcraft II canvas `canvas` wide; and whether it had to be cut at the
+    /// canvas's edge. Warcraft II's shots have no place for a team colour, so one that has a
+    /// mask in Warcraft I is refused.
+    pub fn shot(&self, root: &Path, stem: &str, index: usize, canvas: usize) -> Result<(Placed, bool), AnyError> {
+        let (old, name) = Self::old(root, &format!("data/art/unit/other/{stem}"), index)?;
+        let name = format!("common/{name}");
+        let (placed, mask, cut) = self.taken(&old, &name, index, canvas, W2_HD_PER_W1_PIXEL)?;
+        if mask.is_some() {
+            return Err(format!("frame {name} has a team-colour mask, which a Warcraft II shot has no place for").into());
+        }
+        Ok((placed, cut))
+    }
+
+    fn taken(&self, old: &OldSprite, name: &str, index: usize, canvas: usize, per_w1_pixel: f64) -> Result<(Placed, Option<Placed>, bool), AnyError> {
         let measure = (canvas, per_w1_pixel);
-        let placed = place(&self.sprites, &name, &old, index, measure)?.ok_or_else(|| format!("frame {name} is missing or empty"))?;
-        let f = &self.sprites.frames[&name];
+        let placed = place(&self.sprites, name, old, index, measure)?.ok_or_else(|| format!("frame {name} is missing or empty"))?;
+        let f = &self.sprites.frames[name];
         let scale = per_w1_pixel / W1_HD_PER_PIXEL;
         let cut = placed.picture.width + 1 < (f.rect.w as f64 * scale) as usize || placed.picture.height + 1 < (f.rect.h as f64 * scale) as usize;
-        let mask = place(&self.masks, &format!("{name}_team"), &old, index, measure)?;
+        let mask = place(&self.masks, &format!("{name}_team"), old, index, measure)?;
         Ok((placed, mask, cut))
     }
 }

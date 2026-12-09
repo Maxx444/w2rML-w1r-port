@@ -1,6 +1,7 @@
 mod atlas;
 mod classicart;
 mod grp;
+mod hdwinter;
 mod icons;
 mod logs;
 mod pngbench;
@@ -17,9 +18,11 @@ use w1_formats::level::Placement;
 use w1_formats::pud::{self, Pud, PudUnit};
 use w1_formats::save::Save;
 use w1_formats::terrain::{Terrain, MAP_SIZE};
+use w1_formats::shared::{self, SharedIds, Side};
 use w1_formats::tileset::Tileset;
 use w1_formats::tiletables::{self, TileTable};
 use w1_formats::w2tileset::{tile_classes, TileClass, W2Tileset, FIRST_MEGATILE, W2_LOOPS};
+use w1_formats::winter::{Climate, ClimateLook, Stock};
 use w1_formats::{render, resources};
 
 const DEFAULT_GAME: &str = r"C:\Program Files (x86)\Warcraft I Remastered";
@@ -56,6 +59,7 @@ fn default_slot(w1_tileset: &str) -> &'static str {
     match w1_tileset {
         "forest" => "forest",
         "swamp" => "swamp",
+        "winter" => "winter",
         _ => "wasteland",
     }
 }
@@ -272,7 +276,8 @@ enum Command {
     },
     /// Write a Warcraft I tileset as Warcraft II tileset files (classic files, sheets, minimap colours), into the out folder
     Tileset {
-        /// forest, swamp or dungeon
+        /// forest, swamp or dungeon; or winter or wasteland: the forest in the colours of Warcraft
+        /// II's own tileset of that name, for its place (Warcraft I has neither outdoors)
         name: String,
         /// The Warcraft II tileset whose place it takes: forest, winter, wasteland or swamp
         /// (default: forest for forest, swamp for swamp, wasteland for dungeon)
@@ -601,7 +606,13 @@ fn units(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
 /// A Warcraft I tileset and what it becomes as a Warcraft II one.
 struct Built {
+    /// The Warcraft I tileset's name in its game's files, and the name its built files go by
+    /// (they differ for "winter", which is the forest in winter colours).
     file: &'static str,
+    out_name: &'static str,
+    roles: Vec<tiletables::TileRole>,
+    /// How many cells of the tileset's campaign maps hold each tile.
+    uses: Vec<usize>,
     w1: Tileset,
     made: W2Tileset,
     checked: usize,
@@ -612,12 +623,29 @@ struct Built {
     wall: TileTable,
 }
 
-fn build_tileset(root: &Path, name: &str, slot: &Slot, w2_data: &Path) -> Result<Built, Box<dyn std::error::Error>> {
+/// A Warcraft I tileset as the game's files give it: its tiles, its tile tables, and what each
+/// tile is.
+struct W1Set {
+    file: &'static str,
+    w1: Tileset,
+    roles: Vec<tiletables::TileRole>,
+    classes: Vec<TileClass>,
+    wall: TileTable,
+    road: TileTable,
+    road_first: usize,
+    /// The tree table as it is on disk, and whether it is a real one (the dungeon's is a stand-in).
+    tree_bytes: Vec<u8>,
+    has_trees: bool,
+    /// How many cells of the tileset's twelve campaign maps hold each tile.
+    uses: Vec<usize>,
+}
+
+fn load_w1_set(root: &Path, name: &str) -> Result<W1Set, Box<dyn std::error::Error>> {
     let (file, first_id) = match name {
         "forest" => ("forest", 176u16),
         "swamp" => ("swamp", 179),
         "dungeon" | "dung" => ("dung", 182),
-        _ => return Err(format!("'{name}' is not a Warcraft I tileset: use forest, swamp or dungeon").into()),
+        _ => return Err(format!("'{name}' is not a Warcraft I tileset: use forest, swamp or dungeon (or winter or wasteland, for the forest in the colours of that Warcraft II tileset)").into()),
     };
     let w1 = Tileset::parse(
         &resources::read(root, first_id)?,
@@ -643,28 +671,120 @@ fn build_tileset(root: &Path, name: &str, slot: &Slot, w2_data: &Path) -> Result
     let (rubble, wall, road, tree) = (table(table_id)?, table(table_id + 1)?, table(table_id + 2)?, table(table_id + 3)?);
     let roles = tiletables::roles(&wall, &rubble, &road, &tree, w1.tiles.len());
     let classes = tile_classes(&maps, &roles);
+    // The tiles come in the order fog, walls, rubble, roads, trees. A tree table with one row is
+    // a stand-in (the dungeon has no trees).
+    let road_first = tiletables::FOG_TILES + wall.tiles() + rubble.tiles();
+    let tree_bytes = resources::read(root, table_id + 3)?;
+    let has_trees = tree.tiles() > 1;
+    let mut uses = vec![0usize; w1.tiles.len()];
+    for t in maps.iter().flat_map(|m| m.tiles.iter()) {
+        if let Some(n) = uses.get_mut((*t & 0x7FF) as usize) {
+            *n += 1;
+        }
+    }
+    Ok(W1Set { file, w1, roles, classes, wall, road, road_first, tree_bytes, has_trees, uses })
+}
+
+/// The four classic files of one of Warcraft II's own tilesets, as the game folder holds them.
+struct StockFiles {
+    vr4: Vec<u8>,
+    vx4: Vec<u8>,
+    cv4: Vec<u8>,
+    ppl: Vec<u8>,
+}
+
+impl StockFiles {
+    fn read(w2_data: &Path, slot: &Slot) -> Result<StockFiles, Box<dyn std::error::Error>> {
+        let dir = w2_data.join("Art").join("bgs").join(slot.folder);
+        let read = |ext: &str| {
+            let path = dir.join(format!("{}.{ext}", slot.file));
+            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        Ok(StockFiles { vr4: read("vr4")?, vx4: read("vx4")?, cv4: read("cv4")?, ppl: read("ppl")? })
+    }
+
+    fn stock(&self) -> Stock<'_> {
+        Stock { vr4: &self.vr4, vx4: &self.vx4, cv4: &self.cv4, ppl: &self.ppl }
+    }
+}
+
+fn build_tileset(root: &Path, name: &str, slot: &Slot, w2_data: &Path) -> Result<Built, Box<dyn std::error::Error>> {
+    // "winter" and "wasteland" are the forest, written in the colours of Warcraft II's own
+    // tileset of that name (`w1_formats::winter`).
+    let climate = Climate::named(name);
+    let W1Set { file, w1, roles, classes, wall, road, road_first, tree_bytes, has_trees, uses } = load_w1_set(root, if climate.is_some() { "forest" } else { name })?;
+    let look = if let Some(climate) = climate {
+        if slot.name != climate.name() {
+            return Err(format!("the {0} look takes its colours from Warcraft II's {0} palette, so it can only take that tileset's place", climate.name()).into());
+        }
+        let files = StockFiles::read(w2_data, slot)?;
+        let stock = files.stock();
+        // Files this tool wrote there have the megatiles of one of Warcraft I's tilesets (the
+        // forest's 327, the swamp's 299, the dungeon's); the game's own have more.
+        if stock.megatiles() < 340 {
+            return Err(format!("{}: the {} tileset there is not the game's own (it looks like one this tool wrote). Point --w2 at a game folder that has not been changed", w2_data.display(), climate.name()).into());
+        }
+        Some(ClimateLook::new(&w1, &roles, &classes, &uses, &stock, climate)?)
+    } else {
+        None
+    };
     let base_path = w2_data.join("Art").join("bgs").join(slot.folder).join(format!("{}.ppl", slot.file));
     let base_ppl = std::fs::read(&base_path).map_err(|e| format!("{}: {e}", base_path.display()))?;
     // The palette loops Warcraft I rotates (level header, see docs/formats.md). Dungeon levels
     // also list 64-79, but their switch mask (6) leaves that one off, so it is not animated.
     let animated: &[std::ops::RangeInclusive<u8>] = &[114..=119, 121..=126];
-    // The tiles come in the order fog, walls, rubble, roads, trees. A tree table with one row is
-    // a stand-in (the dungeon has no trees).
-    let road_first = tiletables::FOG_TILES + wall.tiles() + rubble.tiles();
-    let tree_bytes = resources::read(root, table_id + 3)?;
-    let trees = (tree.tiles() > 1).then_some((&tree_bytes[..], road_first + road.tiles()));
-    let made = W2Tileset::convert(&w1, &classes, &base_ppl, animated, &W2_LOOPS[slot.era as usize], trees)?;
+    let trees = has_trees.then_some((&tree_bytes[..], road_first + road.tiles()));
+    let mut made = W2Tileset::convert_look(&w1, &classes, &base_ppl, animated, &W2_LOOPS[slot.era as usize], trees, look.as_ref())?;
+    // The forest and the swamp share one set of map tile numbers, so that a map made from either
+    // can be drawn with the other (`w1_formats::shared`). The dungeon keeps its own.
+    if file != "dung" {
+        let which = if file == "forest" { shared::FOREST } else { shared::SWAMP };
+        let other = load_w1_set(root, if file == "forest" { "swamp" } else { "forest" })?;
+        let (own_side, other_side) = (Side { classes: &classes, roles: &roles }, Side { classes: &other.classes, roles: &other.roles });
+        let sides = if which == shared::FOREST { [own_side, other_side] } else { [other_side, own_side] };
+        made.share(&SharedIds::build(sides)?, which)?;
+    }
     let checked = made.verify(&w1)?;
-    Ok(Built { file, w1, made, checked, road, road_first, wall })
+    Ok(Built { file, out_name: climate.map_or(file, Climate::name), w1, made, checked, road, road_first, wall, roles, uses })
 }
 
 fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
-    let slot = slot_named(slot.unwrap_or(default_slot(name)))?;
-    let w2_data = w2_data_dir(w2);
-    let Built { file, w1, made, checked, .. } = build_tileset(root, name, slot, &w2_data)?;
+    tileset_into(root, name, slot_named(slot.unwrap_or(default_slot(name)))?, &w2_data_dir(w2), out, true)
+}
+
+/// Prints like `println!` when its first argument is true.
+macro_rules! say {
+    ($loud:expr, $($text:tt)*) => {
+        if $loud {
+            println!($($text)*)
+        }
+    };
+}
+
+/// The files a Warcraft II tileset is made of, by their paths under the game's data folder
+/// (forward strokes): the four classic files, the three tables, the HD sheet and its water
+/// sheet, the classic sheet, and the minimap colours.
+fn slot_files(slot: &Slot) -> Vec<String> {
+    let mut files: Vec<String> = ["vr4", "vx4", "cv4", "ppl"].iter().map(|e| format!("Art/bgs/{}/{}.{e}", slot.folder, slot.file)).collect();
+    files.extend(["wall", "tree", "rock"].iter().map(|t| format!("Art/bgs/{}/{}_{t}.bin", slot.folder, slot.tables)));
+    for ext in ["png", "json"] {
+        files.push(format!("Art/hd/bgs/bgs_{}.{ext}", slot.hd));
+        files.push(format!("Art/hd/bgs/bgs_water_{}.{ext}", slot.hd));
+        files.push(format!("Art/hd/classic/classic_{}.{ext}", slot.classic));
+    }
+    files.push(format!("Art/hd/classic/{}_mapColors.bin", slot.file));
+    files
+}
+
+/// Writes a Warcraft I tileset (or a climate's look of the forest) as the files of the Warcraft
+/// II tileset `slot`, under `out` (default: `out\w2-tileset\<name>`), from the game whose data
+/// folder is `w2_data`. `loud`: say what was made.
+fn tileset_into(root: &Path, name: &str, slot: &Slot, w2_data: &Path, out: Option<PathBuf>, loud: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let w2_data = w2_data.to_path_buf();
+    let Built { file, out_name, w1, made, checked, roles, uses, .. } = build_tileset(root, name, slot, &w2_data)?;
     let (slot_name, folder, w2_file, hd_name) = (slot.name, slot.folder, slot.file, slot.hd);
 
-    let dir = out.unwrap_or_else(|| PathBuf::from("out").join("w2-tileset").join(file));
+    let dir = out.unwrap_or_else(|| PathBuf::from("out").join("w2-tileset").join(out_name));
     let art = dir.join("Art").join("bgs").join(folder);
     std::fs::create_dir_all(&art)?;
     for (ext, bytes) in [("vr4", &made.vr4), ("vx4", &made.vx4), ("cv4", &made.cv4), ("ppl", &made.ppl)] {
@@ -679,27 +799,40 @@ fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<P
     }
     std::fs::write(dir.join("tile-ids.tsv"), table)?;
 
-    println!("Warcraft I {file} tileset -> Warcraft II {slot_name} files in {}", art.display());
-    println!("  tiles      {} (each 16x16, doubled to 32x32), in {} groups of 16", w1.tiles.len(), made.groups_used);
-    println!("  mini tiles {} -> {}", w1.minis().len() / 64, made.vr4.len() / 64);
-    println!(
-        "  colours    {} palette entries used: {} still, {} animated",
-        made.colours,
-        made.colours - made.animated_colours,
-        made.animated_colours
+    say!(loud, 
+        "Warcraft I {file} tileset{} -> Warcraft II {slot_name} files in {}",
+        made.look.as_ref().map_or(String::new(), |look| format!(" in the colours of Warcraft II's {}", look.climate.name())),
+        art.display()
     );
-    let room = made.still_room;
-    if made.identical_colours + made.merged_colours == 0 {
-        println!("             still colours: all exact ({room} entries are free for them)");
+    say!(loud, "  tiles      {} (each 16x16, doubled to 32x32), in {} groups of 16", w1.tiles.len(), made.groups_used);
+    say!(loud, "  mini tiles {} -> {}", w1.minis().len() / 64, made.vr4.len() / 64);
+    if let Some(look) = &made.look {
+        let [ground, rim, trees] = look.climate.becomes();
+        say!(loud, 
+            "  colours    Warcraft II's own {} palette, as it is: grass to its {ground}, water to its water, trees to its {trees}, walls to its wall, shore rims to its {rim}, the rest to the nearest still colour",
+            look.climate.name()
+        );
     } else {
-        println!(
+        say!(loud, 
+            "  colours    {} palette entries used: {} still, {} animated",
+            made.colours,
+            made.colours - made.animated_colours,
+            made.animated_colours
+        );
+    }
+    let room = made.still_room;
+    if made.look.is_some() {
+    } else if made.identical_colours + made.merged_colours == 0 {
+        say!(loud, "             still colours: all exact ({room} entries are free for them)");
+    } else {
+        say!(loud, 
             "             still colours: {room} entries are free; {} hold a colour another also holds (nothing lost), {} share with a near colour, at most {} apart on the 0-255 scale",
             made.identical_colours, made.merged_colours, made.worst_merge
         );
     }
-    if made.animated_colours > 0 {
+    if made.animated_colours > 0 && made.look.is_none() {
         let water = &W2_LOOPS[slot.era as usize][0];
-        println!(
+        say!(loud, 
             "             animated colours: on this tileset's water loop (entries {}-{}), the 6-step ripple stretched to {} steps",
             water.start(),
             water.end(),
@@ -711,16 +844,20 @@ fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<P
         *counts.entry(*c).or_default() += 1;
     }
     for (c, n) in counts {
-        println!("  {n:>4} tiles  {}", c.label());
+        say!(loud, "  {n:>4} tiles  {}", c.label());
     }
-    println!("  read back  {checked} tiles match the Warcraft I original pixel for pixel");
-    println!(
+    if made.look.is_some() {
+        say!(loud, "  read back  {checked} tiles match the Warcraft I original pixel for pixel, each pixel in its new colour");
+    } else {
+        say!(loud, "  read back  {checked} tiles match the Warcraft I original pixel for pixel");
+    }
+    say!(loud, 
         "  tables     {0}_wall.bin (no rows), {0}_tree.bin ({1}), {0}_rock.bin ({2} rows: tiles that block and never break)",
         slot.tables,
         if made.tree_rows == 0 { "no rows: no trees".to_string() } else { format!("Warcraft I's own table, {} rows: trees can be cut", made.tree_rows) },
         made.rock_rows
     );
-    println!("  also wrote {} (Warcraft I tile -> Warcraft II map tile number)", dir.join("tile-ids.tsv").display());
+    say!(loud, "  also wrote {} (Warcraft I tile -> Warcraft II map tile number)", dir.join("tile-ids.tsv").display());
 
     // The HD sheet: Warcraft I Remastered's own HD tiles (259 pixels square), shrunk to Warcraft
     // II's 216. Frame n is megatile n + 16 of the files above.
@@ -735,9 +872,28 @@ fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<P
         let frame = hd.frame(&format!("{file}_{t}"))?;
         hd_frames.push((format!("{w2_file}_{n}"), frame.resized(W2_HD_TILE, W2_HD_TILE)));
     }
+    // A climate's look in HD: the colours come from the game's own HD sheet of that tileset.
+    let hd_look = match &made.look {
+        Some(look) => {
+            let stock_hd = atlas::Atlas::read(&w2_data.join("Art").join("hd").join("bgs").join(format!("bgs_{hd_name}.json")))?;
+            let files = StockFiles::read(&w2_data, slot)?;
+            let measured: Vec<(&atlas::Rgba, u8, bool, usize)> = hd_frames
+                .iter()
+                .zip(&made.tile_of_megatile)
+                .filter(|(_, t)| roles[**t] != tiletables::TileRole::Fog)
+                .map(|((_, frame), t)| (frame, look.tile_kind[*t], roles[*t] == tiletables::TileRole::Terrain && made.classes[*t] == TileClass::Open, uses[*t]))
+                .collect();
+            let hd_look = hdwinter::HdClimate::new(&measured, &stock_hd, w2_file, &files.stock())?;
+            for ((_, frame), t) in hd_frames.iter_mut().zip(&made.tile_of_megatile) {
+                hd_look.paint(frame, look.tile_kind[*t]);
+            }
+            Some(hd_look)
+        }
+        None => None,
+    };
     let hd_out = dir.join("Art").join("hd").join("bgs").join(format!("bgs_{hd_name}.json"));
     atlas::write_sheet(&hd_out, &hd_frames, W2_HD_COLUMNS)?;
-    println!(
+    say!(loud, 
         "  HD sheet   {} frames, {} -> {W2_HD_TILE} pixels, in {} (+ .json)",
         hd_frames.len(),
         hd.frames.values().next().map_or(0, |f| f.w),
@@ -756,8 +912,11 @@ fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<P
         let water = atlas::Atlas::read(&water_in)?;
         for (n, t) in made.tile_of_megatile.iter().enumerate() {
             if water.frames.contains_key(&format!("{file}_{t}_water")) {
-                let frame = water.frame(&format!("{file}_{t}_water"))?;
-                water_frames.push((format!("{w2_file}_{n}_water"), frame.resized(W2_HD_TILE, W2_HD_TILE)));
+                let mut frame = water.frame(&format!("{file}_{t}_water"))?.resized(W2_HD_TILE, W2_HD_TILE);
+                if let (Some(hd_look), Some(look)) = (&hd_look, &made.look) {
+                    hd_look.paint(&mut frame, look.tile_kind[*t]);
+                }
+                water_frames.push((format!("{w2_file}_{n}_water"), frame));
             }
         }
     }
@@ -768,7 +927,7 @@ fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<P
     }
     let water_out = dir.join("Art").join("hd").join("bgs").join(format!("bgs_water_{hd_name}.json"));
     atlas::write_sheet(&water_out, &water_frames, 11)?;
-    println!(
+    say!(loud, 
         "  HD water   {} in {} (+ .json)",
         if real_water == 0 { "no water in this tileset: one empty frame".to_string() } else { format!("{real_water} tiles with water") },
         water_out.with_extension("png").display()
@@ -818,11 +977,11 @@ fn tileset(root: &Path, name: &str, slot: Option<&str>, w2: &Path, out: Option<P
     sheet.write_png(&classic_out.join(format!("classic_{}.png", slot.classic)))?;
     std::fs::copy(&classic_in, classic_out.join(format!("classic_{}.json", slot.classic)))?;
     std::fs::write(classic_out.join(format!("{w2_file}_mapColors.bin")), made.map_colours())?;
-    println!(
+    say!(loud, 
         "  classic    {painted} terrain frames repainted in the game's sheet ({blanked} left over, blanked), in {}",
         classic_out.join(format!("classic_{}.png", slot.classic)).display()
     );
-    println!("  minimap    {} ({} bytes)", classic_out.join(format!("{w2_file}_mapColors.bin")).display(), made.map_colours().len());
+    say!(loud, "  minimap    {} ({} bytes)", classic_out.join(format!("{w2_file}_mapColors.bin")).display(), made.map_colours().len());
     Ok(())
 }
 
@@ -873,7 +1032,9 @@ fn install(copy: &Path, tilesets: &[String]) -> Result<(), Box<dyn std::error::E
             "forest" => "forest",
             "swamp" => "swamp",
             "dungeon" | "dung" => "dung",
-            _ => return Err(format!("'{name}' is not a Warcraft I tileset: use forest, swamp or dungeon").into()),
+            "winter" => "winter",
+            "wasteland" => "wasteland",
+            _ => return Err(format!("'{name}' is not a Warcraft I tileset: use forest, swamp, dungeon, winter or wasteland").into()),
         };
         let slot = slot_named(default_slot(file))?;
         let built = PathBuf::from("out").join("w2-tileset").join(file).join("Art");

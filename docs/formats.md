@@ -455,6 +455,107 @@ and confirmed in the game. **Tested in the game (2026-11-25, `W1 human01`, HD gr
 megatile order and the three tables: trees can be cut. **Not done:** doors and walls as things that
 can be broken.
 
+### One set of map tile numbers for forest and swamp
+
+Warcraft II's four tilesets are numbered alike, which is why the game can show any map in any of
+them. Warcraft I's forest and swamp are not: of the 283 tile numbers both have, 140 are the same
+kind of ground. So since 2026-12-07 the two are written with one shared numbering
+(`w1_formats::shared`):
+
+- every tile of the forest and every tile of the swamp has a map tile number of its own (594 in
+  44 groups). The forest's are the ones it would have alone, the swamp's follow;
+- in a tileset's group file (`.cv4`) a number of its own leads to that tile's megatile, and a
+  number of the other tileset to the megatile of the **partner** tile;
+- a group carries the same terrain type and flags in both files, and a map's movement and action
+  values are written from the map's own tiles, so nothing a match depends on changes with the
+  tileset;
+- a cell written as forest or rock has, in both files, a megatile inside the tree rows or the
+  rock rows (the game reads it as a row of that table);
+- megatiles, mini tiles, palettes, the three tables and every picture sheet are as before: their
+  frames go by megatile, and the megatiles did not move.
+
+Partners: fog, walls, rubble, roads and trees pair up by their place in the tile tables.
+Ordinary terrain is listed in `crates/w1-formats/src/forest_swamp_pairs.tsv`. The dungeon keeps
+its own numbers: its tiles have no counterparts outdoors.
+
+### Winter: the forest in Warcraft II's winter colours
+
+Warcraft I has no winter tileset. `w1r-port tileset winter` writes the forest for Warcraft II's
+Winter place: shapes from Warcraft I's forest, colours from the player's own Warcraft II winter.
+
+What a pixel is decided from its colour and its tile's kind (plain ground; a tile with water that
+is not a bridge; a tree's; a wall's):
+
+| pixel | becomes |
+|---|---|
+| blue (blue over red by more than 30 and over green by more than 20) | winter water |
+| green (green over red by more than 6, and over blue) | snow; in a tree's tile, if plain grass has no such green, pine |
+| anything else in a wall's tile | winter wall stone |
+| anything else lighter than 70 in a tile with water | ice |
+| the rest | classic: the nearest still colour. HD: unchanged |
+
+Within a material a pixel keeps its rank: as light among the forest's grass as its new colour is
+among the snow of the game's plain snow pieces, and so on. The game's pieces are read from its own
+winter files by map tile number (water `0x10`-`0x13`, `0x20`-`0x23`; ice `0x30`-`0x32`,
+`0x40`-`0x42`; snow `0x50`-`0x6F`; trees `0x70`-`0x72`; wall `0x90`, `0x92`, `0x94`).
+
+- **Classic** (`w1_formats::winter`): the palette file is the game's own winter palette,
+  unchanged, so nothing has to be fitted in and the animated entries are where the game expects
+  them. A mini tile is a tree's only if nothing but tree tiles use it; otherwise wall comes before
+  shore and shore before plain.
+- **HD** (`crates/w1r-port/src/hdwinter.rs`): the colours are measured on the game's own HD winter
+  sheet (`bgs_Ice`). In a wall's tile, too, a green that plain grass is not made of is the wall's
+  (the HD walls have pale green tops). How see-through a pixel is does not change. The land frames
+  of the water sheet are painted by the same rules.
+
+The megatiles are the forest's and so are the map tile numbers (the group file is the forest's,
+byte for byte): a forest map shows in winter as it is, a swamp map through its forest partners.
+The tool will not take its colours from a winter that is not the game's own.
+
+**Wasteland** (`w1r-port tileset wasteland`) is the same work with the colours of Warcraft II's
+wasteland, for a forest or swamp map played with the setup screen on Wasteland: grass becomes
+its cracked ground, a shore's light rim its mud, trees its trees, walls its stone. The pieces are
+read by the same map tile numbers from the wasteland's own files (`Art\bgs\Swamp`, `bgs_Swamp`).
+Of its ground pieces only the earthy colours count (red over blue by more than 30): the ground
+there has grey stones in it, which would speckle a light patch of grass. The winter takes, of its
+ground, the snowy colours (the three channels within 40 of each other, lighter than 110).
+
+### Terrain for the plugin: lots by the kind of map
+
+`w1r-port unit-sheets` builds the terrain for the plugin to hand over, so that no file in a game
+folder has to be replaced. The game asks for a tileset's fourteen files by that tileset's own
+names whatever the map is, so each is built once for every kind of map that can be shown in it:
+
+| lot's folder (beside the other built files) | kind of map | game's tileset | what is in it |
+|---|---|---|---|
+| `terrain-outdoor-forest` | forest or swamp | Forest | Warcraft I's forest |
+| `terrain-outdoor-swamp` | forest or swamp | Swamp (`XSwamp`) | Warcraft I's swamp |
+| `terrain-outdoor-winter` | forest or swamp | Winter (`Iceland`) | the forest in winter colours |
+| `terrain-outdoor-wasteland` | forest or swamp | Wasteland (`Swamp`) | the forest in wasteland colours |
+| `terrain-dungeon-forest`, `-winter`, `-wasteland`, `-swamp` | dungeon | each of the four | Warcraft I's dungeon |
+
+A built file is named after the game's path under its data folder with the strokes turned into
+underlines (`Art_bgs_Forest_forest.vr4`). In `built.txt` a terrain lot is fourteen lines
+`stock <tab> <path with forward strokes> <tab> <size of the game's own file>` and a closing line
+`terrain <tab> <outdoor|dungeon> <tab> <forest|swamp|winter|wasteland> <tab> <folder>`. A lot is
+handed over only while all fourteen of the game's own files have those sizes.
+
+The classic sheet (`Art/hd/classic/classic_<era>.png`) holds a tileset's megatiles and the classic
+frames of units and buildings together, so it is one of the fourteen: the tool takes the sheet its
+tileset work wrote and paints Warcraft I's units and that tileset's buildings into it.
+
+The kind of a map is in the map file: the converter writes Warcraft II tileset 2 into the `ERA `
+section of a dungeon map and 0 or 3 into a forest or swamp map. The section is within the first
+kilobyte of the file.
+
+**The order the game asks in** (the plugin's list of file reads, 10 loadings of 10): `rez\upgrades.dat`;
+the tileset's three tables `n?_wall.bin`, `n?_tree.bin`, `n?_rock.bin`; then the map begins to
+load (`GameMapInit`) and asks for `.ppl`, `.vx4`, `.vr4`, the HD sheets, the classic sheet, the
+descriptions and `_mapColors.bin`; `.cv4` comes after the map's loading has ended, before the
+match starts. The tables, descriptions and classic files come through `SFileOpen`, the HD sheets
+through `StbiLoad`, the classic sheet's picture through `TextureFileRead`. The game holds the
+map's path when the wall table is asked for, which is why the plugin decides the terrain there.
+
 ### Water animation
 
 **HD graphics: the same in both games, so it carries over as it is.** A tile with water has a

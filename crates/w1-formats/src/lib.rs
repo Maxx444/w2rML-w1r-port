@@ -8,10 +8,12 @@ pub mod pud;
 pub mod render;
 pub mod resources;
 pub mod save;
+pub mod shared;
 pub mod terrain;
 pub mod tileset;
 pub mod tiletables;
 pub mod w2tileset;
+pub mod winter;
 
 use std::fmt;
 

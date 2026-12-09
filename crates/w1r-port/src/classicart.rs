@@ -22,6 +22,8 @@
 //! building that reaches past its ground is drawn smaller, all its frames alike, until it fits.
 //! A unit keeps the canvas of the Warcraft II unit whose place it takes and is never shrunk:
 //! the few frames that reach past that canvas (a lance's tip) are cut at its edge.
+//! A shot or a hit is placed by the middle of its canvas (see `grp.rs`), so it gets Warcraft
+//! I's own canvas doubled: nothing of it is cut and nothing shrunk.
 
 use crate::grp::{Frame, Grp};
 use std::path::Path;
@@ -175,6 +177,17 @@ pub fn unit(pictures: &[OldPicture], canvas: usize, colours: &Colours, players: 
     (sprite(pictures, canvas, 2.0, colours, players), cut)
 }
 
+/// A shot's or a hit's Warcraft II classic sprite from Warcraft I's pictures, one frame for
+/// each, every pixel doubled, on Warcraft I's own canvas doubled (which must be square and the
+/// same for every picture).
+pub fn shot(pictures: &[OldPicture], colours: &Colours) -> Result<Grp, AnyError> {
+    let canvas = pictures.first().ok_or("a shot with no picture")?.canvas;
+    if canvas.0 != canvas.1 || pictures.iter().any(|p| p.canvas != canvas) {
+        return Err(format!("a shot's pictures are not all on one square canvas ({} x {})", canvas.0, canvas.1).into());
+    }
+    Ok(sprite(pictures, canvas.0 * 2, 2.0, colours, &[]))
+}
+
 fn sprite(pictures: &[OldPicture], canvas: usize, per_old_pixel: f64, colours: &Colours, players: &[bool]) -> Grp {
     let room = canvas as f64 / 2.0;
     let frames = pictures
@@ -295,6 +308,19 @@ mod tests {
         let hole = [1, 0, 48, 48, 8, 8, 2, 1, 12, 0, 0, 0, 0, 9];
         let (grp, _) = building(&[OldPicture::of(&hole, 0).unwrap()], 2, &straight(), &[false]);
         assert_eq!((grp.frames[0].at, grp.frames[0].size), ((2, 0), (2, 2)));
+    }
+
+    #[test]
+    fn a_shot_is_doubled_on_its_own_canvas_doubled() {
+        // a 4 x 4 canvas with one pixel at (3, 0): on 8 x 8 it is the block at (6, 0)
+        let old = |canvas| OldPicture { canvas, at: (3, 0), size: (1, 1), pixels: vec![5] };
+        let grp = shot(&[old((4, 4)), old((4, 4))], &straight()).unwrap();
+        assert_eq!((grp.canvas, grp.frames.len()), ((8, 8), 2));
+        assert_eq!((grp.frames[1].at, grp.frames[1].size, &grp.frames[1].pixels), ((6, 0), (2, 2), &vec![Some(5); 4]));
+        // pictures on canvases that differ, or on one that is not square, are refused
+        assert!(shot(&[old((4, 4)), old((6, 6))], &straight()).is_err());
+        assert!(shot(&[old((4, 6))], &straight()).is_err());
+        assert!(shot(&[], &straight()).is_err());
     }
 
     #[test]

@@ -20,11 +20,12 @@
 use crate::terrain::Terrain;
 use crate::tiletables::TileRole;
 use crate::tileset::{Tileset, MINI};
+use crate::winter::ClimateLook;
 use crate::{Error, Result};
 
 pub const GROUPS: usize = 158;
-const GROUP_BYTES: usize = 42;
-const SLOTS: usize = 16;
+pub(crate) const GROUP_BYTES: usize = 42;
+pub(crate) const SLOTS: usize = 16;
 /// The palette entries Warcraft II's terrain uses.
 pub const FIRST_COLOUR: usize = 16;
 pub const LAST_COLOUR: usize = 95;
@@ -92,7 +93,7 @@ impl TileClass {
     /// rock (8, 0x81). Walls are written as rock for now: Warcraft II's own wall groups (0x8D,
     /// 0x89) come with wall rules that have not been looked at. Every tile written as rock gets a
     /// row in the rock table (see `W2Tileset::rock_table`).
-    fn cv4(self) -> (u8, u16) {
+    pub(crate) fn cv4(self) -> (u8, u16) {
         match self {
             TileClass::Open | TileClass::Entrance => (6, 0x0001),
             TileClass::NoBuild | TileClass::Road => (4, 0x0011),
@@ -208,6 +209,9 @@ pub struct W2Tileset {
     pub wall_table: Vec<u8>,
     pub tree_table: Vec<u8>,
     pub rock_table: Vec<u8>,
+    /// The winter look this was written with, if any (`convert_look`). `colour_map` is then its
+    /// map for plain tiles only.
+    pub look: Option<ClimateLook>,
 }
 
 /// A table file: `u16` columns, `u16` rows counting the heading row, the heading row (0, 1, 2 ...)
@@ -307,6 +311,22 @@ impl W2Tileset {
         w2_loops: &[std::ops::RangeInclusive<usize>],
         trees: Option<(&[u8], usize)>,
     ) -> Result<W2Tileset> {
+        Self::convert_look(w1, classes, base_ppl, animated, w2_loops, trees, None)
+    }
+
+    /// `convert`, and with a `look` the forest in winter colours (`crate::winter`): the palette is
+    /// then `base_ppl` exactly as it is, and every mini tile's pixels go through the look's map
+    /// for it instead of Warcraft I's colours being fitted into the palette. Megatiles, groups and
+    /// tables come out the same either way.
+    pub fn convert_look(
+        w1: &Tileset,
+        classes: &[TileClass],
+        base_ppl: &[u8],
+        animated: &[std::ops::RangeInclusive<u8>],
+        w2_loops: &[std::ops::RangeInclusive<usize>],
+        trees: Option<(&[u8], usize)>,
+        look: Option<&ClimateLook>,
+    ) -> Result<W2Tileset> {
         if base_ppl.len() != 768 {
             return Err(Error::BadSize { what: "Warcraft II .ppl", len: base_ppl.len(), want: "768 bytes (256 colours)" });
         }
@@ -401,12 +421,18 @@ impl W2Tileset {
             }
         }
         let animated_colours = animated_used.len();
+        // With a look the palette is the game's own and the look says what each pixel becomes.
+        let (ppl, colour_map) = match look {
+            Some(look) => (base_ppl.to_vec(), look.maps[crate::winter::PLAIN as usize]),
+            None => (ppl, colour_map),
+        };
 
         // Mini tiles: number 0 is blank. Warcraft I mini tile k, doubled to 16x16, becomes the
         // four mini tiles 1 + 4k .. 1 + 4k + 3 (top-left, top-right, bottom-left, bottom-right).
         let mut vr4 = vec![0u8; MINI * MINI];
         for k in 0..mini_count {
             let src = &minis[k * MINI * MINI..(k + 1) * MINI * MINI];
+            let colour_map = look.map_or(&colour_map, |l| l.map_of_mini(k));
             for quarter in 0..4 {
                 let (qx, qy) = (quarter % 2 * MINI / 2, quarter / 2 * MINI / 2);
                 for y in 0..MINI {
@@ -524,6 +550,7 @@ impl W2Tileset {
             wall_table,
             tree_table,
             rock_table,
+            look: look.cloned(),
         })
     }
 
@@ -568,15 +595,16 @@ impl W2Tileset {
     pub fn verify(&self, w1: &Tileset) -> Result<usize> {
         let minis = w1.minis();
         for (t, quad) in w1.tiles.iter().enumerate() {
-            // the Warcraft I tile, as palette indices
+            // the Warcraft I tile, as the palette entries its pixels were to become
             let mut want = [0u8; 16 * 16];
             for (q, m) in quad.iter().enumerate() {
                 let src = &minis[m.index * MINI * MINI..(m.index + 1) * MINI * MINI];
+                let map = self.look.as_ref().map_or(&self.colour_map, |l| l.map_of_mini(m.index));
                 for y in 0..MINI {
                     for x in 0..MINI {
                         let sx = if m.flip_x { MINI - 1 - x } else { x };
                         let sy = if m.flip_y { MINI - 1 - y } else { y };
-                        want[(q / 2 * MINI + y) * 16 + q % 2 * MINI + x] = src[sy * MINI + sx];
+                        want[(q / 2 * MINI + y) * 16 + q % 2 * MINI + x] = map[src[sy * MINI + sx] as usize];
                     }
                 }
             }
@@ -593,7 +621,7 @@ impl W2Tileset {
                         let sx = if flip_x { MINI - 1 - x } else { x };
                         let sy = if flip_y { MINI - 1 - y } else { y };
                         let (px, py) = (cell % 4 * MINI + x, cell / 4 * MINI + y);
-                        let expected = self.colour_map[want[(py / 2) * 16 + px / 2] as usize];
+                        let expected = want[(py / 2) * 16 + px / 2];
                         if src[sy * MINI + sx] != expected {
                             return Err(Error::Layout(format!(
                                 "tile {t} reads back differently at pixel {px},{py}: this is a mistake in the converter"
