@@ -385,12 +385,96 @@ interim route.
             as built. The loader's `verify` says ok and lists `w1r-port 0.3.3`. By the
             stamp the Test copy takes all 14 lots, Main 11 (the three classic lots left
             out there)
-          - **Maxx444 after trying it, 2026-12-06: "looking good".** No word yet on each
-            map kind or on the picture under the mouse when choosing where to build
+          - **Maxx444 after trying it, 2026-12-06: "looking good".** Played `W1 human01`
+            (forest) and `W1 orc01` (swamp). The picture under the mouse when choosing
+            where to build sat on the green squares ("yes it did"). Not tried yet: a
+            dungeon map
       - To see once in place: buildings on a forest map (human01) and a swamp map (orc01),
         being built and finished, the Town Hall and Blacksmith on their larger ground, the
         selection box, the Orc Farm's left edge, a mine with a worker inside, and the loading
         time (five more pictures are handed a map)
+    - **The Spearman's shot: Maxx444, 2026-12-06: "the orc spearman attacks with an axe not
+      a spear for both graphic modes".** Found, nothing changed yet:
+      - the Spearman is unit 9 (the Axethrower), and the plugin changes no rule, so its
+        shot is the game's axe: `Art/unit/Other/axe.grp` (15 frames, canvas 32: five
+        directions, three turns of the spin), in HD `axe_0`..`axe_14` in
+        `units_common_<era>_sprites` (canvas 336, no mask), in classic
+        `Other/axe.grp/indexed_<n>` in `classic_<era>`
+      - Warcraft I has one shot picture for the Archer and the Spearman both:
+        `data/art/unit/other/arrow.grp` (5 frames, one a direction, canvas 32, the shot 10
+        long), in HD `common/other/arrow.grp/arrow_0`..`4` in `units_<terrain>_sprites`
+      - Warcraft II's own arrow (the Archer's shot) is `arrow_0`..`4`, canvas 40 / 390
+      - the way by art alone: Warcraft I's shot on all three turns of each direction of
+        the axe, in the common sheet of each terrain the port's maps use (forest, xswamp,
+        swamp; the last has no built common sheet yet) and in the three classic sheets.
+        The throw's sound (`Gamesfx/misc/axe.wav`) is not art and stays
+      - options put to Maxx444: the spear alone, or the spear and Warcraft I's shot on
+        the Archer's arrow too
+      - **Maxx444, 2026-12-06: "Change all projectiles to match w1/w1r per graphics mode,
+        including catapults but not limited to. Do this for the true counterparts we have
+        already decided on."**
+      - **Built the same day into scratch (`unit-sheets-042`, 97 files), not in place, not
+        seen.** What the converted units shoot, and what was done with each (`SHOTS` in
+        `unitsheets.rs`); Warcraft II's shot numbers read from its unit data (Ballista 14,
+        Catapult 13, Archer 15, Axethrower 16):
+        - Archer: Warcraft II's `arrow` (5 frames) gets Warcraft I's `arrow`, frame for frame
+        - Spearman (in the Axethrower's place): `axe` (15 frames, three turns of five) gets
+          the arrow on every turn, so it flies straight
+        - Orc Catapult: `stone` (15: three sizes of five) gets Warcraft I's `stone`, frame
+          for frame
+        - Human Catapult (in the Ballista's place): `bolt` (5 frames, one size) gets the
+          stone's middle size. It stays one size in flight: the three sizes need the rule
+          (the stone in place of the bolt), which the plugin does not change
+        - where either catapult's shot lands: `cathit` (6 frames) gets Warcraft I's `cathit`
+        - not shots, so not in this: fire on buildings (`ltfire`, `hvfire`: 17 frames in
+          Warcraft I, 6 and 10 in Warcraft II), the blast when a building falls (`boom`: 17,
+          16), and the spell casters' shots (stand-ins, set aside)
+      - **Size and place.** Warcraft I's pictures doubled are larger than Warcraft II's
+        canvases (the stone 64 for 32, the hit 96 for 48). Read from the game's program
+        (2026-12-06): the shots are drawn by the routine that draws a standing unit
+        (`004F0E40` goes through the shots and calls `004EFD40` with no unit), so with the
+        middle of the classic sprite's canvas on the shot's place. So each shot gets
+        Warcraft I's canvas doubled (64; the hit 96) in its sprite file and the classic
+        sheet, and that canvas's HD size (554; 770) in the HD sheet: full size, nothing cut
+      - **Where they go:** HD in `units_common_<era>_sprites` of forest, xswamp and (new, for
+        the dungeons) swamp, lots `common <era>` (the Gold Mine's lots, renamed from `common
+        <era> buildings`); the bolt's five team masks leave `units_common_<era>_masks`
+        (Warcraft I's stone has no team colour; the game's own sheets have frames without a
+        mask). The five sprite files are a lot of their own, `shots`. Classic in the three
+        classic sheets, which grow again: 4096 x 2632 (forest, xswamp), 2536 (swamp)
+      - **Checked:** 96 tests, lint clean. Outside the tool: every classic frame read
+        through its entry is its sprite pixel for pixel in all three sheets, no frame that
+        stays changed, nothing changed outside the freed places; the HD sheets keep every
+        name the game's have; all stock sizes match the Test copy (16 lots; Main 13, the
+        three classic lots left out). A slip found by the numbers and mended: the classic
+        sheet's packing took two freed places for one picture
+      - **Known:** in a game folder where the classic lots are left out (Main today),
+        classic graphics would draw the game's own shot off its place, as its sprite file
+        then says a canvas the sheet's frame is not. The throw's sound stays the game's
+      - **Towers (asked by Maxx444, 2026-12-06):** no clash as the maps place them.
+        Warcraft I's Tower does not shoot, and it stands in the Scout Tower's and Watch
+        Tower's place (64, 65), which shoot nothing either (shot 29, none, in the game's
+        unit data). The overlap is the upgrade Warcraft II offers and the port's maps do
+        not yet forbid: a Guard Tower (96, 97) shoots the arrow (15), so on the port's maps
+        it would shoot Warcraft I's; a Cannon Tower (98, 99) shoots the small cannon ball
+        (24), which stays the game's own. Either upgraded tower is drawn as Warcraft II's
+        own, the same open matter as the Ranger and the Paladin
+      - **In place 2026-12-06 (Maxx444: "Yes, put in"), not seen yet:** the 97 files of
+        `unit-sheets-042` in the plugin's `data/units`, each the same as built, nothing
+        left over from the set before; the plugin's README with them. The plugin is the
+        0.3.3 already there. The loader's `verify` says ok; by the stamp the Test copy
+        takes all 16 lots, Main 13
+      - To see: an Archer and a Spearman shooting, both catapults shooting and the hit, in
+        HD and classic, on a forest, a swamp and a dungeon map; that the shots start and
+        land where they should (the larger canvas)
+      - **Maxx444, 2026-12-07 UTC (matches of local 18:12 to 18:29 on the 6th, Test copy):
+        "looks good for orc01 orc04 and human04".** That is a swamp map and the two
+        dungeon maps, so the first play on dungeon maps. From the logs: all 96 built files
+        ready, Warcraft I's pictures handed over on all four loadings (`W1 orc04`, `W1
+        orc01` twice, `W1 human04`), the built classic sheets of the swamp and the dungeon
+        handed over, and the graphics were switched between HD and classic several times
+        in those matches. **Not said yet:** which shots were watched (Archer, Spearman,
+        each catapult and the hit) and in which graphics; no forest map in this round
     - **The Ogre: Maxx444, 2026-12-06: "Keep the Raider".** Unit 7 stays drawn as the
       Raider; Warcraft I's Ogres go on being drawn as Raiders until the stand-ins are taken
       up. Lothar's sprite is the Knight's, so he is drawn as Warcraft I's Knight (his card
@@ -619,6 +703,348 @@ Maps:
 - [ ] The side the map gives you is kept when the setup screen says "Race: Random". Seen
       2026-11-28: it is not. Random made the player Orc in four games out of five, and then every
       Human unit and building in the map came out as its Orc counterpart
+- [ ] **The setup screen's tileset choice** (asked by Maxx444, 2026-12-07: "I want to be able
+      to put the map tileset selection to Random and display the correct corresponding w1r
+      tileset. The only exclusion to this are the dungeon maps, they should be locked to
+      dungeon tileset. Should this be moved to the plugin now instead of the altered
+      files?"). Looked at the same day, nothing built, nothing decided:
+      - The choice (Forest, Winter, Wasteland, Swamp, Random) replaces the tileset a map
+        names. With altered files a Warcraft I tileset sits in one Warcraft II place
+        (forest in Forest's, swamp in Swamp's, dungeon in the Wasteland's; Winter's is the
+        game's own), and files cannot tell which map loads. So only the plugin can hold a
+        map to a tileset. Not seen in the game: what a port map looks like under another
+        choice
+      - **Warcraft I's forest and swamp are not numbered alike.** Of the 283 tile numbers
+        both have, 140 are the same kind of ground (the first 56 and scattered ones after);
+        in the rest one has land where the other has water or a spare tile, and the forest
+        has 28 numbers more (`out\w2-tileset\<name>\tile-ids.tsv`). A forest map cannot be
+        drawn in swamp tiles by handing over other pictures: its ground would have to be
+        translated tile by tile. Whether every piece has a counterpart is not looked at
+      - The loader gives a plugin no call for this choice (`game_setting_set` writes one
+        setting only, the button hotkeys). The game's own names for the choices are
+        `customscenario_tileset_forest`, `_winter`, `_wasteland`, `_orcswamp`, `_random`
+      - **The converter redone for it** (Maxx444, 2026-12-07: "Redo the converter and tiles
+        chosen to accommodate for the different terrain's based on random selection or hand
+        selection of a terrain type. Back up the current maps first. So there is a fall back
+        option."). Built the same day, **not put into the Test copy, not seen in the game:**
+        - **Backup first:** `out\backup\2026-12-07-before-terrain-redo\` holds the 187 maps
+          and 45 fan maps, the same two folders as they lie in the Test copy (byte for byte
+          the same), the built tilesets (the ones in the Test copy), and the converter's
+          uncommitted changes as a patch with the commit they sit on
+        - **One set of map tile numbers for forest and swamp** (`w1_formats::shared`). Every
+          tile of each gets a number of its own; in the other tileset's group file the
+          number leads to the megatile of its **partner**. A map uses only its own
+          tileset's numbers, so it looks as before in its own and shows the partners in the
+          other. Walking and building are written into the map cell by cell and the groups
+          carry the same flags in both files, so a match plays the same either way. Only
+          the two group files change (`forest.cv4`, `xswamp.cv4`): megatiles, mini tiles,
+          palettes, tables and all picture sheets stay, because their frames go by megatile
+        - **The forest's numbers are the ones it had**, the swamp's follow them (594 numbers
+          in 44 groups of the 158). So the 109 forest and dungeon maps came out byte for
+          byte as in the backup, the 45 fan maps (all forest) need no rebuild, and the 78
+          swamp maps changed in their tile section and nowhere else
+        - **Partners:** fog, walls, rubble, roads and trees by their place in the tile
+          tables (the swamp has one rubble tile more, so its roads and trees sit one
+          higher). Ordinary terrain by a list in the source, `forest_swamp_pairs.tsv`, 401
+          pairs: shore pieces and dirt or light-mud patches by measuring where the water
+          and the patch lie in each tile, plain ground by how light each quarter is against
+          the tileset's usual ground, the bridges by eye (each has a five-piece bridge
+          across and a three-piece one down). The forest's stone path has no counterpart
+          and comes out as the swamp's puddle tiles
+        - **Checked:** all 634,880 cells of the 155 forest and swamp maps are the same
+          Warcraft I tile as in the backup, and what the other tileset draws for each is
+          the listed partner; the two group files carry the same flags group for group; a
+          tree stays a tree and a wall a wall on both sides (the game takes such a cell's
+          megatile for a row of its tree or rock table). 102 tests, lint clean. By eye, in
+          classic art drawn outside the game: three maps both ways
+          (`out\look\terrain-both-ways\`, with the measuring scripts and both pair sheets)
+        - **What this does and does not give.** With the two group files and the 78 swamp
+          maps in the Test copy, a forest or swamp map follows the setup screen between
+          Forest and Swamp. Still wrong until the plugin steps in: Winter (the game's own
+          winter pictures, unless the built winter below is put in too) and Wasteland
+          (the dungeon's pictures) on those maps, and any
+          choice but Wasteland on a dungeon map. Random can land on all four. The buildings
+          follow by themselves: the plugin hands over the sheets of the terrain the game
+          asks for
+        - **Next:** the plugin holds a dungeon map to the dungeon and answers Winter and
+          Wasteland on the other maps: built as plugin 0.4.0, see "The plugin's part" below
+      - **Winter** (Maxx444, 2026-12-07: "use w2r winter, and w1r forest to base it from").
+        Warcraft I has no winter. **In the converter since 2026-12-07 (Maxx444: "yes build
+        it"), for classic and HD graphics: `w1r-port tileset winter`. Built into
+        `out\w2-tileset\winter`; in the Test copy since 2026-12-07 (see the last point), not
+        seen in the game.** The forest's
+        tiles keep their shapes and every pixel takes a colour of the player's own Warcraft
+        II winter. Grass becomes the snow of the game's plain snow pieces, as light or dark
+        as the grass was against the forest's usual grass; water the winter water; the
+        light rim of a shore its ice; the trees its snowy pines; walls its winter stone.
+        - **Classic** (`w1_formats::winter`): the palette file is the game's own, byte for
+          byte, so the water entries are the ones the game animates. Dirt, roads, bridges
+          and stones take the nearest still colour.
+        - **HD** (`crates/w1r-port/src/hdwinter.rs`): the same rules in full colour on
+          Warcraft I Remastered's HD forest tiles, the colours measured on the game's own
+          HD winter sheet. Dirt, roads, bridges and stones stay as they are. In a tree's or
+          a wall's tile a green that plain grass is not made of belongs to the tree or the
+          wall (the HD walls have pale green tops, which melted into the snow at first).
+          The land frames of the water sheet are painted the same way; the moving water
+          under them is the game's own.
+        - **Where it sits:** Winter's place, with the forest's megatiles and the forest's
+          shared numbers (its group file is the forest's, byte for byte), so forest maps
+          show in it as they are and swamp maps through their forest partners. The tool
+          refuses to take its colours from a winter that is not the game's own (a folder
+          this tool has written into): `--w2` must point at an unchanged game.
+        - Checked: the classic files read back tile for tile in their winter colours; 110
+          tests, lint clean. By eye, outside the game: `out\look\terrain-both-ways\winter-built\`
+          (classic and HD; the HD pictures show the tiles apart, with grid lines).
+        - Not done: snowy buildings (Warcraft I has none; under Winter the plugin's building
+          sheets carry the forest's Warcraft I pictures), a look in the game.
+          Known: a swamp map in winter shows the forest's small brown dirt corners along
+          its shores, as it does in the forest
+        - **In the Test copy, 2026-12-07 (Maxx444: "yes, install into the test copy only"),
+          game closed:** `w1r-port install --copy <Test copy> forest swamp winter`. It put in
+          the two new group files (`forest.cv4`, `xswamp.cv4`; the other forest and swamp
+          files were the same already), the 14 winter files, and all maps (the 78 swamp maps
+          are the ones that changed). The copy's own 14 winter files are kept under its
+          `stock-backup` (checked: the same as Main's). Checked after: every installed file
+          is the built one; no map in the copy holds a tile number that is not its own
+          tileset's; the copy's Wasteland place still holds the dungeon; Main untouched.
+          **To look at in the game:** a forest map and a swamp map, each with the setup
+          screen on Forest, Swamp and Winter, in both graphics modes. Expected gaps: on
+          Winter the buildings are not Warcraft I's snowy ones (there are none), and
+          Wasteland on an outdoor map still shows the dungeon's pictures
+      - **Wasteland on a forest or swamp map** (Maxx444, 2026-12-07, asked what it should
+        show: "Made-up wasteland"). Warcraft I has no wasteland and the dungeon is kept for
+        dungeon maps. **In the converter since 2026-12-07, for classic and HD graphics:
+        `w1r-port tileset wasteland`; not in any game folder, not seen in the game.** It is
+        the winter's work with another set of colours (`Climate::Wasteland` beside
+        `Climate::Winter` in `w1_formats::winter`; `HdClimate` in `hdwinter.rs`): the
+        forest's shapes, grass in the colours of Warcraft II's cracked ground, water its
+        water, a shore's light rim its mud, the trees its trees, walls its stone.
+        - Of the game's ground pieces only the earthy colours are taken (red well above
+          blue): the wasteland's ground holds grey stones, which came out as grey speckles
+          on a light patch of grass at first
+        - A sample was shown before it was built in:
+          `out\look\terrain-both-ways\wasteland-sample\` (four pictures, classic and HD).
+          **Maxx444, 2026-12-07, on the sample: "looks good"**
+        - Known: in classic graphics the forest's stone path turns orange (the nearest
+          still colour); in HD the shore's mud rim is thin
+      - **The plugin's part: plugin 0.4.0, built and tested outside the game on
+        2026-12-07 (Maxx444: "now do the plugin part"); not installed, nothing built into
+        the plugin's data folder, not seen in the game.** The terrain is handed over like
+        the sheets of units, so a game folder needs no changed file.
+        - **Which terrain.** By the kind of map, which the plugin reads from the map file's
+          tileset section (the first kilobyte): a forest or swamp map gets Warcraft I's
+          forest under Forest, its swamp under Swamp, the winter look under Winter and the
+          wasteland look under Wasteland; a dungeon map gets the dungeon under all four.
+          The dungeon is locked by building it once for each of the four tilesets; nothing
+          is written into the game's memory
+        - **The tool** (`unit-sheets`): eight terrain lots, each in a folder of its own
+          beside the other built files (`terrain-outdoor-forest` ... `terrain-dungeon-swamp`),
+          14 files each, closed in `built.txt` by a line `terrain`, kind of map, tileset,
+          folder. The classic sheet of a tileset (its tiles, the units and that tileset's
+          buildings) is part of its terrain lot now; the lots `tclassic <era>` are gone. The
+          building sheets are built for all four tilesets (the winter's and the wasteland's
+          buildings get the forest's Warcraft I pictures; the winter church's finished
+          picture is a loop of three in the game, and all three get the one picture). A
+          trial run into a scratch folder built all of it in 28 seconds, 572 MB
+        - **The tool needs an unchanged game for the terrain**: it leaves a terrain out
+          where the game folder's tileset is one this tool wrote (fewer than 340 megatiles)
+        - **When the plugin decides.** The list of file reads shows the game asking for a
+          tileset's three tables (`n?_wall.bin`, `n?_tree.bin`, `n?_rock.bin`) before the
+          map begins to load, in 10 loadings of 10, and holding the map's path by then. So
+          the terrain is decided when a wall table is asked for; the units as before, when
+          the map begins to load. A map whose tables were asked for under another map's
+          name gets the game's own terrain from the map's loading on
+        - **Conditions** as for the units: the switch on, one of the port's maps, the game
+          says no other machine is in the match, the lot built, and the game's 14 files of
+          that tileset the size they were built from. In multiplayer nothing is handed over
+        - **Open, to find out in the game:**
+          - a saved game is known only when the map begins to load, after the three tables.
+            From there on the game's own terrain is used, but the tables may already have
+            been handed over. **If the game still holds the path of a port map when a saved
+            game of another map is loaded, that saved game would get the port's three
+            tables** (what a wall, a tree or a rock turns into when it goes). Not seen, not
+            ruled out: to be tried with the file watcher on before 0.4.0 is used outside
+            the Test copy
+          - whether every loading asks for the wall table first (a restart of the same map
+            that does not ask keeps the terrain it had)
+        - **The Test copy cannot show it as it is**: its Forest, Swamp, Winter and Wasteland
+          places hold the port's files from the `install` runs, so the plugin leaves all
+          eight terrains out there (checked against the trial build: Main's files would
+          take all eight, the Test copy's none). With the terrain left out the classic sheet
+          is left out too, so classic graphics there would show Warcraft II's units until
+          its own files are back. All 51 changed files have their original in the copy's
+          `stock-backup`, the same as Main's byte for byte (checked 2026-12-07); putting
+          them back is Maxx444's to say
+        - **The Test copy's own terrain put back, 2026-12-07 (Maxx444: "yes").** The 51
+          files copied from the copy's `stock-backup` over the port's, each checked against
+          Main's after: all 56 terrain files of the four tilesets are the game's own again.
+          The backup is left as it was (60 files; the portrait sheets in it were not
+          touched, the copy keeps the port's). The port's 187 maps stay in the copy. The
+          Test copy was not running (Main was). Against the trial build the copy now takes
+          all eight terrains. **Until plugin 0.4.0 and its built files are in, the port's
+          maps in the Test copy show Warcraft II's own tiles under the port's tile numbers
+          (a jumble), and the classic sheets built for 0.3.3 no longer fit, so classic
+          graphics show Warcraft II's units there**
+        - **Built into the plugin's data folder, 2026-12-07 (Maxx444: "Yes, build"), game
+          closed:** `w1r-port unit-sheets` with no options, from Main. 24 lots: 15 of units
+          and buildings, the 8 terrains, the card pictures; 607 MB in all. Checked after as
+          the plugin checks: all 24 lots fit Main's files and the Test copy's. Left behind
+          from 0.3.3 and named by nothing now: six classic sheet files in the folder's top
+          (7.9 MB), harmless. **The installed plugin is still 0.3.3**, which does not know
+          a `terrain` line: it hands over the units as before, no terrain, and it leaves
+          the card pictures out (it takes the terrains' files for part of that lot). 0.4.0
+          is the next step
+        - **Plugin 0.4.0 installed, 2026-12-07 (Maxx444: "yes, install to test copy"), game
+          closed, not seen in the game.** The program file, description and README are in
+          the loader's plugin folder, each the same as built; version and the file's sha256
+          are set in the loader's `state.json` (nothing else in it changed; the old one is
+          kept beside it). The loader's `verify` says ok and `list` says `w1r-port 0.4.0 ...
+          disabled`. The plugin folder is one for both games; the plugin's switch in the
+          loader's list was off (Main was the game in use) and was left off, so Main does
+          not load it. The switcher turns it on when the Test copy is switched to, which
+          is Maxx444's to run
+        - **To look at in the Test copy:** a forest map (`W1 human01`), a swamp map
+          (`W1 orc01`) and a dungeon map, each with the setup screen on Forest, Winter,
+          Wasteland and Swamp, in HD and classic (F5); buildings under Winter and
+          Wasteland; a restart of a map; then one of Warcraft II's own maps, to see it is
+          left alone. With "Watch File Reads" on: load a saved game of one of Warcraft
+          II's own maps right after a port map (the open point above)
+        - **Seen in the game, 2026-12-09, Maxx444 (three screenshots, Test copy, single
+          player, HD):** "map default looks good for this match" (`W1 human03`, a swamp
+          map: Warcraft I's swamp, units and buildings of both sides), and "the human 04 on
+          orc swap glitched (3rd picture) for the units": on the dungeon map `W1 human04`
+          the dungeon is drawn, the units are pieces of other pictures in both colours.
+          From the plugin's logs of the two launches (`2026-12-09_07-32.log`,
+          `2026-12-09_07-55.log`) and the loader's log:
+          - The terrain was handed over as meant in all 15 loadings: `W1 human04` got
+            the dungeon under Wasteland (its own setting), Forest, Winter and Swamp
+          - **The glitch is not about the tileset.** From the fourth loading of a launch
+            on, the game did not take the built big sheet of units of one side or both
+            (`units_human_common_sprites.png`, `units_orc_common_sprites.png`: "1 not
+            taken", 11 times in 8 loadings) and got its own picture, while the sheet's
+            description and masks were the built ones: Warcraft I's frames cut out of
+            Warcraft II's picture. The Swamp loading was the fourth of its launch
+          - **Why not taken: no room in memory.** At the starts of the matches of the first
+            launch 1387, 2016, 2449, 2412 MB were taken (0.3.2 on 2026-12-06: 949, 1394,
+            1396). What fills it is the loader's two sheets read ahead of time: its list
+            `w2r\cache\load-order.txt` holds the slowest pictures of the last loading
+            under the names they were asked by, and the two on top are read ahead. The
+            launch before 07:32 ran with the plugin off, so the list named both sheets by
+            the link (`W2R-in-use`); the plugin asks by the folder's real name
+            (`W2R-test-copy`), so it never took those copies, about 490 MB a loading
+            stayed, and a copy read ahead is itself among the slowest, so the name stays
+            in the list. When the built sheet failed, the game's own came from the
+            link-named copy. The list now holds one sheet under each name
+          - A game started from its own folder has one name only and does not get into
+            this; the wrong pictures on a refused sheet would show there too if memory ran
+            short for another reason
+          - The plugin's report line is cut off before its counts (the list of lots is
+            too long for a log line), so "taken first and freed" cannot be read for these
+            loadings
+          - Two loadings of the second launch stalled 11 and 21 s (the loader's watchdog,
+            `hang-1796824691.dmp`), with 2.5 GB taken
+          - Maxx444, 2026-12-09: "Build 0.4.1"; then, before any code was changed: "There
+            was an update to modloader, check it out and its SDK. Does this change
+            anything?"
+          - **The loader's update, looked at 2026-12-09.** The launches above already ran
+            the new one (the loader's log: host 2.231.2; 2.228.0 the day before; the good
+            three loadings of 2026-12-06 were on an older one). What is new, from its
+            release notes (app 2.6.0 to 2.10.1):
+            - **Cosmetic packs** (`.w2cp`, kept in `w2r\cosmetics`): the loader itself now
+              hands the game other files in place of its own, for sounds, sheets of
+              units, and since 2.10.0 the ground (HD sheet, classic sheet, minimap
+              colours). A pack is on for every map; nothing in the notes lets one be on
+              for some maps only, so it does not replace the plugin's deciding by map.
+              On a port map the plugin's files win: the Winter loading of `W1 human04`
+              at 07:41 ran with the Glacier pack installed, the loader's log names the
+              pack's ground, and the ground the game got was the port's dungeon
+              (3924 x 4142; the pack's is 3924 x 4360)
+            - The loader still reads two slow pictures ahead ("starting 2 slow images
+              early") from the same list, so the cause above is unchanged. With a pack
+              a sheet read ahead may be known by a third name, the pack file's
+            - "Enhanced Gameplay In Single Player", a switch for the loader's gameplay
+              add-ons against the computer; the plugin changes no rule, not looked into
+            - The plugin as built (interface 1.4.0, its four hooks) loads on 2.231.2
+          - **The SDK** (`hastinbe/w2r-sdk`, `fc3f64d` of 2026-12-07, interface 1.7.0):
+            one addition since the commit last looked at, `extension_active` and the
+            event `W2R_EVT_EXTENSIONS`: a plugin can ask whether a map extension is in
+            force for the match, the same answer on every machine. That is what the
+            multiplayer rule of 2026-12-05 needs (art on and off with the Arcade
+            extension). Nothing in it about pictures, memory or handing files over
+          - Maxx444, 2026-12-09, on what 0.4.1 is to hold: "Memory fix only" (the
+            extension call is a later version of its own)
+        - **Plugin 0.4.1, built 2026-12-09; installed the same day (Maxx444: "Yes,
+          install"), game closed; not seen in the game.** The program file (352,256 bytes,
+          sha256 `7d5cc6df...a70426`), description and README are in the loader's plugin
+          folder, each the same as built; version and sha256 are set in the loader's
+          `state.json` (nothing else in it changed, same length; the old one is kept
+          beside it as `state.json.20261209-143046.bak`). The loader's `verify` says ok
+          and `list` says `w1r-port 0.4.1 ... enabled`; the link points at the Test copy.
+          The 0.4.0 files are kept in `out\plugin\rollback-0.4.0`. The loader's list
+          still names one big sheet by the link and one by the real name, which is the
+          case the change is for. Three
+          changes, all in the plugin; the tool and the built files are as they were:
+          - **Both names** (`reads.rs`): where the game was started through a link, the
+            game's own picture is taken and freed under the folder's real name and under
+            the link's before a built one is loaded, so a sheet the loader read ahead
+            under either name does not stay. One of the two is then always loaded for
+            nothing: time (reckoned at about a second a loading), no room. A game
+            started from its own folder has one name; nothing changes for it
+          - **A lot kept in step** (`swap.rs`, `Turns`): each file knows its lot, and a
+            description (`.json`) the picture it describes. A lot's pictures are loaded
+            one after another, the lot's other files waiting for the one being loaded
+            (30 s at the most, then they go on). Once the game has not taken a picture,
+            whatever is asked for of that lot afterwards is the game's own, and a
+            description follows its own picture. So a lot that fails shows Warcraft II's
+            pictures whole for that map. What was handed over before the failing picture
+            stays (a terrain's tables, asked for before its pictures)
+          - **The report**: a match's line begins with its counts ("handed over: N files;
+            NOT taken by the game ...: N (the lots); N more of the same lots left as the
+            game's own; N of the game's own pictures were taken first and freed"), then
+            what was decided. What was decided for a map names the number of lots and
+            no longer every lot; the line at loading names files, lots, terrain and what
+            is left out first, the list of lots last. The loader's log gets a short
+            warning that names the lots and says to close the game and start it again
+          - Checked: 120 tests (4 new in the plugin: a description tied to its lot's
+            picture, the rest of a lot after a picture not taken, a description after
+            its own picture, the waiting and its end on two threads), the plugin's 60
+            also as a 32-bit program; lint clean. The hooks themselves cannot be run
+            outside the game, so the freeing under both names is not tested
+          - Open: a sheet read ahead under a cosmetic pack's file name (expected to be
+            taken through the game's own name, not tried); the saved-game point above
+          - To look at once installed: four or more loadings in one launch, changing
+            the tileset; the plugin's log should say "taken first and freed" for every
+            loading, memory at the starts of the matches should stay level, and no
+            "NOT taken"
+          - **Seen in the game, 2026-12-09, Maxx444 ("played 4 maps, check the log"), read
+            from the plugin's log of that launch (`2026-12-09_08-32.log`, loader 2.231.2,
+            the Test copy through the link):** 22 loadings in one launch, six maps
+            (`W1 orc04`, `W1 orc03`, `W1 one_d02`, `W1 one_d04`, `W1 two_d02 start 2`,
+            `W1 human07`), all four tilesets asked for. In every one of them 53 files
+            were handed over (74 in the first), "32 of the game's own pictures were
+            taken first and freed" (16 pictures under both names), nothing "NOT taken",
+            nothing left as the game's own, and no "not taken" in the list of file
+            reads. Memory at the starts of the 22 matches: 907 to 1327 MB taken, no
+            climb (the first 977, the last 1327, the 16th 907); with 0.4.0 it was 2449 MB
+            by the third. No warning of the plugin's about pictures in the loader's log,
+            no stall. The loader's list still named one big sheet by each name the
+            whole time. A loading takes 2.9 s from the map's beginning to the start of
+            the match, against 1.6 to 1.7 s with 0.4.0: 1.2 to 1.3 s for the second name
+            and for a lot's pictures loading one after another. How the maps looked on
+            the screen: not said yet by Maxx444
+          - Not shown by this: the rule for a picture the game does not take (it never
+            came to that), and a cosmetic pack beside it (none was installed)
+          - The made-up winter and wasteland were each handed over at least once in that launch
+            (the list of file reads: the HD ground 3924x3924 under Winter's and under
+            Wasteland's name, the outdoor lots' size; the other six loadings under
+            those two names were dungeon maps, 3924x4142). Not looked over in the game
+          - Maxx444, 2026-12-09: "Yes, commit it and push with notes on the 2 new/altered
+            tilesets": the notes are the README's "Winter and Wasteland: two tilesets
+            Warcraft I never had" (and the README no longer says the plugin is not in
+            the repository, which it has been since 2026-12-06)
+        - Checked: 116 tests, lint clean (4 new in the plugin: the kind of map from a map
+          file, the wall table's name, the decision, a terrain lot found by the kind of map;
+          2 new in the tool: a frame played as a loop, a building's name in each tileset)
 
 Unit numbers carried inside each map:
 
@@ -1168,6 +1594,99 @@ the repository yet** (Maxx444, 2026-12-05: everything else is pushed, the plugin
               time are not picked up when the game is started through a link to its
               folder; and a way for a plugin to name another file for a picture before it
               is got ready would spare the taking and freeing
+            - **Again on 2026-12-06 (local 16:23 to 16:37), the first launches of Main
+              through the link, single player, Warcraft II's own maps, plugin 0.3.3; a
+              freeze on Restart Scenario and "Couldn't load texture ... (no SOI)".
+              Looked at only, nothing changed.** The plugin keeps no picture (it passes
+              each one on and hands back the game's own buffer), its built sheets were
+              not in play on those maps, and 0.3.3 changed nothing on this path. What
+              the logs show:
+              - Memory taken at a map's beginning, by launch: 1166, 1881, 2427 MB
+                (16:29) and 1201, 1629 MB (16:33): about 470 MB more with every loading,
+                on a new start from the menu as well as on Restart Scenario. The two
+                sheets the loader reads ahead are 468 MB together
+              - The loader's own counters: 337 to 378 MB of files read in each of those
+                loadings against 226 to 237 MB in a loading where the sheets read ahead
+                are picked up. The difference is the two sheets' files (49.9 + 52.2 MB),
+                so both were read twice in every loading
+              - **Why they were not picked up:** the loader keeps the list of pictures to
+                read ahead in `w2r\cache\load-order.txt`, by full path, and writes it
+                when a loading is summed up (the file's time is 15:34:15.948, the moment
+                of the last `load: images:` lines). It still names the Test copy's two
+                sheets (`...\W2R-test-copy\x86\data\Art/hd/unit/...`). After the switch
+                to Main the loader read the Test copy's sheets ahead at every loading,
+                the game asked for Main's, and what was read ahead stayed in memory. In
+                single player a loading is summed up only after 180 s (`turn 0` until
+                then; in multiplayer at turn 2), and no match of those launches lasted
+                that long, so the list was never written anew
+              - Follows from that, **not tried**: once one loading in Main is summed up
+                (a single-player match left running three minutes, or any multiplayer
+                match), the list names Main's sheets and nothing piles up, until the
+                next switch. Emptying the list with the game closed after a switch
+                should do the same; whether the loader takes a missing list well is not
+                tried either (it is the loader's file)
+              - **Moved aside 2026-12-06 (Maxx444: "Yes, move it"), game and loader
+                closed:** the list is now `w2r\cache\load-order.txt.stale-20261206.bak`,
+                unchanged, and no `load-order.txt` is there; the loader's `verify` says
+                ok. **Not seen in the game yet.** To look for at the next launch: the
+                first loading without "starting 2 slow images early" (or with it and
+                still about 230 MB read), and memory at a map's beginning no longer
+                about 470 MB higher from loading to loading. To undo: rename the file
+                back with the game closed
+              - **The switcher now sees to it (2026-12-06, Maxx444: "one list per game.
+                Also turn off warcraft1port plugin for the Main, turn it on for the
+                copy"; `tools\battlenet-switch.ps1`, not committed).** Two more things
+                ride along with a switch:
+                - Each game keeps its own list. The one in use is put away under the
+                  game it belongs to (`load-order.main.txt`, `load-order.test-copy.txt`
+                  in `w2r\cache`) and the other game's is put back. Whose a list is: the
+                  game folder its paths name; a list by the link's name is taken for the
+                  game that was in use; one that names both games or cannot be placed is
+                  set aside as `load-order.set-aside.txt`; a kept list that names the
+                  other game is not put back. Nothing is deleted
+                - The plugin `w1r-port` is switched off for Main and on for the Test
+                  copy, with the loader app's own `disable` and `enable` (which write
+                  `state.json` in the loader's compact form)
+                - The status view (`-To status`) says whose list is in use, which are
+                  kept, and whether the plugin stands as meant
+                - Tried on made-up folders with a copy of the settings (nine cases, all
+                  as expected, the rest of the settings unchanged)
+                - **Run for real by Maxx444 on 2026-12-06, local 18:11 (Main to Test
+                  copy), and it did what it should:** Main's list went to
+                  `load-order.main.txt`, the Test copy's was put back (the loader read
+                  two pictures ahead at the next loading), the plugin came on. Four
+                  port-map loadings in two launches followed, memory at a match's start
+                  1211, 1320, then 1048, 1102 MB and at its end 731, 852, then 727, 632
+                  MB: nothing piles up
+                - Today's state brought in line by hand, game closed: the list moved
+                  aside above is now `load-order.test-copy.txt` (it names the Test
+                  copy's sheets), and the plugin is off (Main is in use; the loader's
+                  `list` says "disabled", `verify` ok; the settings before are kept as
+                  `state.json.20261206-before-port-off.bak`)
+                - **Main with the plugin off, seen 2026-12-06 (one loading, local
+                  18:06, no list yet):** 237.7 MB of files read, 104 pictures, 1159 MB,
+                  as it should be. The list the loader then wrote names the sheets by
+                  the link's name (`...\W2R-in-use\x86\data\...`), which is how the game
+                  asks with the plugin off, so read ahead and asked for agree. **Not
+                  seen yet: a loading in Main with that list put back** (about 230 MB
+                  read is right, about 340 MB is wrong)
+                - **A freeze that is not this:** local 18:21:42 the second match of a
+                  launch (`W1 orc01`) was left from the pause menu; 5 s later the
+                  loader's watchdog saw no hook run, at 15 s it wrote
+                  `logs\hang-1796602917.dmp` (stage `BeginNamedWindow:host`), and the
+                  game was started anew at 18:22:21. Memory was not short (852 MB taken,
+                  3242 MB free), and the plugin's log ends with the match's end: no map
+                  had begun to load. The same watchdog lines stand at 16:26 and 16:30,
+                  also right after a match was left, the first with 1204 MB taken. So
+                  the texture error was memory, **the freeze on leaving a match is
+                  something else** (the last lines before it are the loader's own and
+                  `w2r-pause-pro`'s). **Maxx444 the same day: "It froze because I used
+                  alt+r, R before my fix plugin was installed".** So a known freeze of
+                  that key sequence, with a fix of Maxx444's own in a plugin; not the
+                  port's and not looked into here
+              - For the loader's author (Maxx444 to say): pictures read ahead that the
+                game never asks for are not freed, and the list is used though its paths
+                lie outside the game folder in use
       - [ ] Every unit of both sides and the workers' loaded looks (Maxx444's word,
             2026-12-06; **built and in place the same day, not seen in the game yet**).
             `w1r-port unit-sheets` with no `--only`, about 10 seconds: Human Footman,
