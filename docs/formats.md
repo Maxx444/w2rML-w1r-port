@@ -134,8 +134,8 @@ The loader (`004EB6B0`) reads on from the byte after the colour cycles:
    route, as points `{i16 units, i16 x, i16 y}` in tiles. A pair's offset counts 16-bit words
    from the start of this data to its route. In all 20 levels that have routes the chances add up
    to exactly 100 and every point is on the map. `orc01`: `46 5 1E C` = 70% for the route at
-   word 5, 30% for the one at word 12. The reader still keeps these as plain numbers
-   (`Level::number_lists`); giving them their own type is to do.
+   word 5, 30% for the one at word 12. The reader gives them as `Level::routes`: each route's
+   chance and its points. What a point's `units` number does in the game is not known.
 2. **Choice lists.** Each is a list of `u16` file offsets ended by `FFFF`; an empty list ends them. For
    each list the game picks **one** entry at random and places it.
 3. The blocks and the objective text the offsets point to, in any order.

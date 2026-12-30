@@ -121,6 +121,33 @@ pub struct ColourCycle {
     pub last: u8,
 }
 
+/// One of the computer's attack routes. They belong to the map, not to a side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// In percent; a level's chances add up to 100.
+    pub chance: u8,
+    pub points: Vec<RoutePoint>,
+}
+
+/// A point of a route, in whole tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoutePoint {
+    /// As the file has it; what it is used for is not known.
+    pub units: i16,
+    pub x: u8,
+    pub y: u8,
+}
+
+/// The sizes of a computer side's attack groups, as the level header has them. What the game
+/// does with them is a lead and has not been read in the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttackSize {
+    pub first: u16,
+    pub largest: u16,
+    /// Every how many attacks the group grows.
+    pub growth: u16,
+}
+
 /// Everything one start of the level puts on the map.
 #[derive(Clone, Debug, Default)]
 pub struct Placement {
@@ -148,9 +175,11 @@ pub struct Level {
     /// Which colour cycles are switched on (one bit each), and the cycles.
     pub cycle_mask: u16,
     pub colour_cycles: Vec<ColourCycle>,
-    /// Lists of numbers that sit before the placement lists. The game keeps a pointer to them;
-    /// what they mean is not worked out. Empty in most levels.
-    pub number_lists: Vec<Vec<u16>>,
+    /// The computer's attack routes. Empty in most levels.
+    pub routes: Vec<Route>,
+    /// Attack group sizes of players 1, 2 and 3 (header words from 0xA2, 0xC0 and 0xAC). That the
+    /// three places are those players is a reading, not proven: in every level they are equal.
+    pub attack_sizes: [AttackSize; 3],
     /// The game walks these lists in order and places ONE entry of each, picked at random.
     pub choices: Vec<Vec<Entry>>,
     /// The mission objective, as stored (lines separated by a line feed).
@@ -269,6 +298,33 @@ fn block(b: &[u8], offset: usize) -> Result<Block> {
     let roads = segments(b, &mut o, "road")?;
     let walls = segments(b, &mut o, "wall")?;
     Ok(Block { offset, end: o, units, roads, walls })
+}
+
+/// The attack routes out of the lists that sit before the placement lists: a first list of pairs
+/// (chance, where the route starts, in words from the start of the lists), then one list a route,
+/// of points (units, x, y).
+fn routes(lists: &[Vec<u16>]) -> Result<Vec<Route>> {
+    let Some((head, rest)) = lists.split_first() else { return Ok(Vec::new()) };
+    if head.len() != rest.len() * 2 {
+        return layout(format!("{} words name the attack routes and there are {} of them", head.len(), rest.len()));
+    }
+    let mut start = head.len() + 1;
+    let mut out = Vec::new();
+    for (&[chance, at], list) in head.as_chunks::<2>().0.iter().zip(rest) {
+        if at as usize != start || chance > 100 || list.len() % 3 != 0 {
+            return layout(format!("the attack route at word {start} does not read (chance {chance}, said to be at {at}, {} words)", list.len()));
+        }
+        let mut points = Vec::new();
+        for &[units, x, y] in list.as_chunks::<3>().0 {
+            if x as usize >= crate::terrain::MAP_SIZE || y as usize >= crate::terrain::MAP_SIZE {
+                return layout(format!("an attack route goes to {x},{y}, off the map"));
+            }
+            points.push(RoutePoint { units: units as i16, x: x as u8, y: y as u8 });
+        }
+        out.push(Route { chance: chance as u8, points });
+        start += list.len() + 1;
+    }
+    Ok(out)
 }
 
 impl Level {
@@ -414,7 +470,12 @@ impl Level {
             tileset_ppl: u16le(b, at(0xD8)),
             cycle_mask: u16le(b, at(0xDA)),
             colour_cycles,
-            number_lists,
+            routes: routes(&number_lists)?,
+            attack_sizes: [0, 1, 2].map(|i| AttackSize {
+                first: u16le(b, at(0xA2) + i * 2),
+                largest: u16le(b, at(0xC0) + i * 2),
+                growth: u16le(b, at(0xAC) + i * 2),
+            }),
             choices,
             objective,
             goal_flags: b[at(0x8E)],
@@ -586,6 +647,41 @@ mod tests {
         assert_eq!(level(&root, "one_d01").goal_flags, 0x80);
         assert_eq!(garona.goal_names(), vec!["destroy the enemy".to_string(), "rescue".to_string()]);
         assert!(!level(&root, "human01").objective.is_empty());
+    }
+
+    #[test]
+    fn attack_routes_read_in_every_level_that_has_them() {
+        let Some(root) = installed() else { return };
+        let mut with_routes = 0;
+        for side in ["human", "orc"] {
+            for n in 1..=12 {
+                let lv = level(&root, &format!("{side}{n:02}"));
+                if !lv.routes.is_empty() {
+                    with_routes += 1;
+                    assert_eq!(lv.routes.iter().map(|r| r.chance as u32).sum::<u32>(), 100, "{side}{n:02}");
+                    assert!(lv.routes.iter().all(|r| !r.points.is_empty()), "{side}{n:02}");
+                }
+            }
+        }
+        assert_eq!(with_routes, 20);
+        let orc01 = level(&root, "orc01");
+        assert_eq!(orc01.routes.iter().map(|r| (r.chance, r.points.len())).collect::<Vec<_>>(), [(70, 2), (30, 3)]);
+        assert_eq!(orc01.attack_sizes, [AttackSize { first: 1, largest: 6, growth: 3 }; 3]);
+        assert!(level(&root, "one_f01").routes.is_empty());
+    }
+
+    #[test]
+    fn lists_that_are_not_attack_routes_are_refused() {
+        let good = vec![vec![70, 5, 30, 9], vec![0, 51, 9], vec![0, 1, 2, 0, 63, 63]];
+        assert_eq!(routes(&good).unwrap().len(), 2);
+        assert!(routes(&[]).unwrap().is_empty());
+        for (list, word, value) in [(0, 1, 6), (0, 0, 101), (1, 1, 64), (2, 5, 64)] {
+            let mut bad = good.clone();
+            bad[list][word] = value;
+            assert!(routes(&bad).is_err(), "list {list}, word {word} = {value}");
+        }
+        assert!(routes(&good[..2]).is_err());
+        assert!(routes(&[vec![100, 3], vec![0, 1]]).is_err());
     }
 
     #[test]

@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use w1_formats::level::{unit_name, Level, LevelKind, GOLD_MINE, MINE_GOLD_DEFAULT};
 use w1_formats::program::Numbers;
-use w1_formats::level::Placement;
+use w1_formats::level::{AttackSize, Placement, Route};
+use w1_formats::mapdata::{self, Control, Fingerprint, Goal, LeftOut, MapData, Placed, Race};
 use w1_formats::pud::{self, Pud, PudUnit};
 use w1_formats::save::Save;
 use w1_formats::terrain::{Terrain, MAP_SIZE};
@@ -83,6 +84,9 @@ fn w2_data_dir(w2: &Path) -> PathBuf {
     }
     w2.to_path_buf()
 }
+
+/// How far a building is moved off blocked ground by default, in cells.
+const BLOCKED_REACH: usize = 3;
 
 /// A Warcraft II HD tile frame is 216 pixels square, and its sheets are 18 frames wide.
 const W2_HD_TILE: usize = 216;
@@ -204,6 +208,10 @@ enum Command {
         /// that it may attack
         #[arg(long)]
         fighting_critter: bool,
+        /// How many cells a building may be moved off trees, rock or water, which Warcraft II
+        /// leaves a building out on
+        #[arg(long, default_value_t = BLOCKED_REACH)]
+        reach: usize,
     },
     /// Write every level of the game as a Warcraft II map, into out\maps. A custom map with
     /// several possible starts gives one map per start
@@ -423,8 +431,9 @@ fn info(root: &Path, name: &str, variant: usize) -> w1_formats::Result<()> {
         }
     }
     println!("  roads      {} runs, walls {} runs", placed.roads.len(), placed.walls.len());
-    if !lv.number_lists.is_empty() {
-        println!("  numbers    {:?} (meaning not known)", lv.number_lists);
+    for r in &lv.routes {
+        let points: Vec<String> = r.points.iter().map(|p| format!("{},{}", p.x, p.y)).collect();
+        println!("  attacks    {}% by {}", r.chance, points.join(" -> "));
     }
     println!("  objective  {:?}", lv.objective);
     if let Some(w) = &lv.layout_warning {
@@ -1072,7 +1081,15 @@ fn install(copy: &Path, tilesets: &[String]) -> Result<(), Box<dyn std::error::E
             for entry in std::fs::read_dir(&maps)? {
                 let path = entry?.path();
                 if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("pud")) {
-                    std::fs::copy(&path, to.join(path.file_name().unwrap()))?;
+                    let target = to.join(path.file_name().unwrap());
+                    std::fs::copy(&path, &target)?;
+                    // the map's data file goes with it; one left from an older map would only be refused
+                    let (data, data_target) = (path.with_extension(mapdata::EXTENSION), target.with_extension(mapdata::EXTENSION));
+                    if data.is_file() {
+                        std::fs::copy(&data, &data_target)?;
+                    } else if data_target.is_file() {
+                        std::fs::remove_file(&data_target)?;
+                    }
                     count += 1;
                 }
             }
@@ -1101,6 +1118,18 @@ struct MapSource {
     /// usually means, follow the cell. Fan levels were made with an editor that could put any
     /// tile anywhere and switch any cell between passable and impassable by hand.
     trust_passability: bool,
+    /// What only a level file says, for the map data file. A saved game has none of it.
+    orders: Option<Orders>,
+    /// How many cells a building may be moved off blocked ground.
+    reach: usize,
+}
+
+/// A level's goal and how its computer attacks.
+struct Orders {
+    goal: Goal,
+    routes: Vec<Route>,
+    /// Of players 1, 2 and 3.
+    attack_sizes: [AttackSize; 3],
 }
 
 fn source_from_level(root: &Path, level_name: &str, variant: usize) -> Result<MapSource, Box<dyn std::error::Error>> {
@@ -1126,6 +1155,12 @@ fn source_from_level(root: &Path, level_name: &str, variant: usize) -> Result<Ma
         notes: Vec::new(),
         folder: "maps",
         trust_passability: false,
+        reach: BLOCKED_REACH,
+        orders: Some(Orders {
+            goal: Goal { flags: l.level.goal_flags, rescue_count: l.level.rescue_count },
+            routes: l.level.routes,
+            attack_sizes: l.level.attack_sizes,
+        }),
     })
 }
 
@@ -1214,6 +1249,8 @@ fn source_from_save(root: &Path, path: &Path) -> Result<MapSource, Box<dyn std::
         notes,
         folder: "fan-maps",
         trust_passability: true,
+        reach: BLOCKED_REACH,
+        orders: None,
     })
 }
 
@@ -1505,6 +1542,8 @@ fn make_pud(
     };
     let mut built_on = vec![false; cells];
     let mut where_now: Vec<Option<(usize, usize)>> = vec![None; placed.units.len()];
+    // buildings that reach onto ground nothing can stand on: the game may leave them out
+    let mut on_bad_ground = vec![false; placed.units.len()];
     let (mut grown, mut shifted, mut crowded, mut moved_men) = (0usize, 0usize, 0usize, 0usize);
     let mut no_room: BTreeMap<u8, usize> = BTreeMap::new();
     let mut on_roads = 0usize;
@@ -1517,6 +1556,7 @@ fn make_pud(
         })
     };
     let mut stacked_buildings = 0usize;
+    let (mut off_blocked_buildings, mut still_blocked_buildings) = (0usize, 0usize);
     for (n, u) in buildings(true).chain(buildings(false)) {
         let Some((kind, _, _)) = pud::stand_in(u.kind) else { continue };
         let (x, y) = ((u.x / 2) as usize, (u.y / 2) as usize);
@@ -1543,6 +1583,16 @@ fn make_pud(
             }
             Some(bad_ground)
         };
+        // Warcraft II leaves out a building any of whose cells is blocked, its own cells too (seen
+        // in the logs of 2026-12-29: the gold mines of Human 2 and Orc 1, each on one or more
+        // tree cells, were not there; no other unit of those maps stands on one). Stock maps never
+        // put one there. So where the building's own ground is not all open, it goes to the
+        // nearest place within `reach` cells (three unless asked) where every cell is.
+        let all_open = |px: usize, py: usize| -> bool {
+            px + w <= MAP_SIZE
+                && py + h <= MAP_SIZE
+                && (py..py + h).all(|cy| (px..px + w).all(|cx| !built_on[cy * MAP_SIZE + cx] && sqm[cy * MAP_SIZE + cx] & 0x00C0 == 0))
+        };
         let mut best: Option<(usize, usize, usize, usize)> = None; // (bad ground, shift, x, y)
         for dy in 0..=h.saturating_sub(w1h) {
             for dx in 0..=w.saturating_sub(w1w) {
@@ -1556,10 +1606,27 @@ fn make_pud(
                 }
             }
         }
+        if best.is_some_and(|(_, _, px, py)| !all_open(px, py)) {
+            let r = source.reach as i32;
+            let near = (-r..=r)
+                .flat_map(|dy| (-r..=r).map(move |dx| (dx, dy)))
+                .filter_map(|(dx, dy)| Some(((x as i32 + dx).try_into().ok()?, (y as i32 + dy).try_into().ok()?, dx.abs().max(dy.abs()) + dx.abs() + dy.abs())))
+                .filter(|&(px, py, _): &(usize, usize, i32)| all_open(px, py))
+                .min_by_key(|&(px, py, d)| (d, py, px));
+            if let Some((px, py, _)) = near {
+                best = Some((0, 0, px, py));
+                off_blocked_buildings += 1;
+            } else if best.is_some() {
+                // nowhere near is all open: it stays, and the game may leave it out
+                on_bad_ground[n] = true;
+                still_blocked_buildings += 1;
+            }
+        }
         let (px, py) = match best {
             Some((bad, shift, px, py)) => {
                 if bad > 0 {
                     crowded += 1;
+                    on_bad_ground[n] = true;
                 }
                 if shift > 0 {
                     shifted += 1;
@@ -1611,7 +1678,9 @@ fn make_pud(
             continue;
         }
         let at = (u.y / 2) as usize * MAP_SIZE + (u.x / 2) as usize;
-        if built_on[at] || men_on[at] {
+        // a man on a blocked cell (trees, rock, water) is left out by Warcraft II, as a pile is
+        // (the Ogre of Orc 4 on a tree, seen 2026-12-29): he goes to the nearest free cell too
+        if built_on[at] || men_on[at] || !open(at) {
             waiting.push((n, at, built_on[at]));
             continue;
         }
@@ -1619,7 +1688,7 @@ fn make_pud(
         taken[at] = true;
         where_now[n] = Some((at % MAP_SIZE, at / MAP_SIZE));
     }
-    let (mut spread, mut no_cell) = (0usize, 0usize);
+    let (mut spread, mut no_cell, mut off_blocked_men) = (0usize, 0usize, 0usize);
     for (n, from, inside) in waiting {
         let (x, y) = ((from % MAP_SIZE) as i32, (from / MAP_SIZE) as i32);
         // walk outwards from the pile, cell by cell, through open ground only
@@ -1658,6 +1727,8 @@ fn make_pud(
             Some(at) => {
                 if inside {
                     moved_men += 1;
+                } else if !open(from) && !men_on[from] {
+                    off_blocked_men += 1;
                 } else {
                     spread += 1;
                 }
@@ -1672,13 +1743,28 @@ fn make_pud(
         taken[at] = true;
         where_now[n] = Some((at % MAP_SIZE, at / MAP_SIZE));
     }
+    // For the map data file: every unit again, with where Warcraft I has it and what is known of it.
+    let mut listed: Vec<Placed> = Vec::new();
+    let mut left_out: Vec<LeftOut> = Vec::new();
+    let mut covered_by = vec![0usize; cells];
+    let covers = |at: (u8, u8), w1_kind: u8, w2_kind: u8| {
+        let (w, h) = if w1_kind < 32 { (1, 1) } else { w2_size(w2_kind) };
+        let (x, y) = (at.0 as usize, at.1 as usize);
+        (y..(y + h).min(MAP_SIZE)).flat_map(move |cy| (x..(x + w).min(MAP_SIZE)).map(move |cx| cy * MAP_SIZE + cx))
+    };
     for (n, u) in placed.units.iter().enumerate() {
+        let w1_at = (u.x / 2, u.y / 2);
         let Some((kind, name, same)) = pud::stand_in(u.kind) else {
+            left_out.push(LeftOut { slot: owner(u.player, u.kind), w1_kind: u.kind, at: w1_at });
             *skipped.entry(u.kind).or_default() += 1;
             continue;
         };
         let (x, y) = where_now[n].unwrap_or(((u.x / 2) as usize, (u.y / 2) as usize));
         let value = if u.kind == GOLD_MINE { (u.gold().unwrap_or(30_000) / 2500).max(1) as u16 } else { 1 };
+        let (at, slot) = ((x as u8, y as u8), owner(u.player, u.kind));
+        covers(at, u.kind, kind).for_each(|i| covered_by[i] += 1);
+        let keep = owners[slot as usize] == pud::OWNER_COMPUTER && mapdata::computer_keeps(u.kind);
+        listed.push(Placed { index: units.len() as u16, slot, w1_kind: u.kind, w2_kind: kind, at, w1_at, keep, doubtful: on_bad_ground[n] });
         units.push(PudUnit { x: x as u16, y: y as u16, kind, owner: owner(u.player, u.kind), value });
         stand_ins.entry(u.kind).or_insert((0, name, same)).0 += 1;
     }
@@ -1704,6 +1790,11 @@ fn make_pud(
         taken[cell] = true;
         let kind = if sides[slot_number as usize] == 1 { pud::UNIT_START_ORC } else { pud::UNIT_START_HUMAN };
         starts.push(PudUnit { x: (cell % MAP_SIZE) as u16, y: (cell / MAP_SIZE) as u16, kind, owner: slot_number, value: 0 });
+    }
+    for p in &mut listed {
+        // the start locations come first in the map's list
+        p.index += starts.len() as u16;
+        p.doubtful |= covers(p.at, p.w1_kind, p.w2_kind).any(|i| covered_by[i] > 1);
     }
     starts.extend(units);
 
@@ -1795,9 +1886,58 @@ fn make_pud(
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, map.to_bytes())?;
+    let map_bytes = map.to_bytes();
+    std::fs::write(&path, &map_bytes)?;
+
+    // What the map has no place for goes into a file beside it (docs/w1r-port-map-data-format.md).
+    let controls = [(pud::OWNER_PERSON, Control::Person), (pud::OWNER_COMPUTER, Control::Computer), (pud::OWNER_RESCUE, Control::Rescue)];
+    let map_sides = (0..16u8)
+        .filter_map(|slot| {
+            let p = slot as usize;
+            let control = controls.iter().find(|c| c.0 == owners[p])?.1;
+            let race = if sides[p] == 1 { Race::Orc } else { Race::Human };
+            Some(mapdata::Side { slot, control, race, gold: gold[p] as u32, lumber: lumber[p] as u32 })
+        })
+        .collect();
+    let computer = |slot: u8| owners[slot as usize] == pud::OWNER_COMPUTER;
+    let attacks = source.orders.iter().flat_map(|o| (1..4u8).zip(o.attack_sizes)).filter(|a| computer(a.0)).collect();
+    // exits and doors are a dungeon's; outdoors, and in a saved game, the same bits are walls
+    let marked = |value: u16| -> Vec<mapdata::Cell> {
+        (0..cells)
+            .filter(|i| tileset_name == "dungeon" && source.terrain.passability[*i] == value)
+            .map(|i| ((i % MAP_SIZE) as u8, (i / MAP_SIZE) as u8))
+            .collect()
+    };
+    let data = MapData {
+        level: level_name.to_string(),
+        pud: Fingerprint::of(&map_bytes),
+        sides: map_sides,
+        goal: source.orders.as_ref().map(|o| o.goal),
+        attacks,
+        routes: source.orders.as_ref().map_or_else(Vec::new, |o| o.routes.clone()),
+        units: listed,
+        left_out,
+        exits: marked(32),
+        doors: marked(12),
+    };
+    let data_path = path.with_extension(mapdata::EXTENSION);
+    std::fs::write(&data_path, data.to_text())?;
+    // both files are read back from disk: what the plugin will see is what was meant
+    if MapData::parse_for(&std::fs::read_to_string(&data_path)?, &std::fs::read(&path)?)? != data {
+        return Err(format!("{} does not read back as it was written", data_path.display()).into());
+    }
 
     println!("wrote {}", path.display());
+    println!(
+        "  data       {}: {} units ({} the computer keeps, {} the game may leave out), {} attack routes, {} exit and {} door cells",
+        data_path.file_name().unwrap_or_default().to_string_lossy(),
+        data.units.len(),
+        data.units.iter().filter(|u| u.keep).count(),
+        data.units.iter().filter(|u| u.doubtful).count(),
+        data.routes.len(),
+        data.exits.len(),
+        data.doors.len()
+    );
     println!("  terrain    64x64, Warcraft I {tileset_name} tiles in Warcraft II's {} place (tileset number {})", slot.name, slot.era);
     println!(
         "             {disagree} cells where the level's own passability differs from the tile's class{}, {never_shown} cells with a tile the game's own maps never use",
@@ -1864,6 +2004,12 @@ fn make_pud(
         println!(
             "  piles      {spread} men who shared a cell with another are moved to the nearest free cell they could walk to (the game keeps one unit per cell){}",
             if no_cell > 0 { format!("; {no_cell} found no free cell and stay where they are") } else { String::new() }
+        );
+    }
+    if off_blocked_buildings + still_blocked_buildings + off_blocked_men > 0 {
+        println!(
+            "  blocked    {off_blocked_buildings} buildings and {off_blocked_men} men stood on trees, rock or water, which Warcraft II leaves out: moved to the nearest open ground{}",
+            if still_blocked_buildings > 0 { format!("; {still_blocked_buildings} buildings found none within {} cells and stay (marked doubtful)", source.reach) } else { String::new() }
         );
     }
     if on_roads > 0 {
@@ -2060,10 +2206,10 @@ fn main() {
         Command::Units => units(&root),
         Command::Tileset { name, slot, w2, out } => tileset(&root, &name, slot.as_deref(), &w2, out),
         Command::Save { file } => save_info(&root, &file),
-        Command::Pud { level, variant, slot, w2, out, stock_units, fighting_critter } => {
+        Command::Pud { level, variant, slot, w2, out, stock_units, fighting_critter, reach } => {
             let is_save = Path::new(&level).extension().is_some_and(|x| x.eq_ignore_ascii_case("sav"));
             let source = if is_save { source_from_save(&root, Path::new(&level)) } else { source_from_level(&root, &level, variant) };
-            source.and_then(|source| make_pud(&root, source, slot.as_deref(), &w2, out, stock_units, fighting_critter))
+            source.and_then(|source| make_pud(&root, MapSource { reach, ..source }, slot.as_deref(), &w2, out, stock_units, fighting_critter))
         }
         Command::All { w2, stock_units } => make_all(&root, &w2, stock_units),
         Command::Unit { name, new_slot, w2, out } => unitart::build(&root, &w2_data_dir(&w2), &name, new_slot, out),
