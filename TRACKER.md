@@ -1,6 +1,6 @@
 # Build tracker
 
-Where the Warcraft I port stands, as a checklist. Last updated 2026-11-30 (UTC).
+Where the Warcraft I port stands, as a checklist. Last updated 2026-12-30 (UTC).
 
 **Dates.** From 2026-11-30 on, every date written into this file is the UTC date. Dates before
 that are the local date of whoever wrote the entry and were left as they are; for work done in
@@ -22,7 +22,29 @@ The 71 are 24 campaign missions, 42 custom maps, 4 demo levels and 1 test level.
 with several possible starts gives one map per start, which is how 71 levels make 187 maps.
 By tileset: 27 forest, 26 swamp, 18 dungeon. All 45 fan levels are forest.
 
-**Next up:** the list under "Do it now" just below.
+## Tested and not tested (2026-12-30, plugin 0.12.0)
+
+On the test copy, single player, game build 1.0.2.3117. "Seen" is what Maxx444 saw or the match logs show.
+All tests and the lint check of the three crates pass; that says nothing of how it looks in the game.
+
+| What | State |
+|---|---|
+| Campaign maps loaded with the plugin | Human 1, 2, 3, 4, 5, 9 and Orc 1, 2, 4. The other fifteen: not yet |
+| Victory by Warcraft I's rules | seen on Human 1 and Orc 1 (building), 0.6.0 |
+| Defeat by Warcraft I's rules | seen on Human 1, Human 4, Orc 1 and Orc 4, 0.6.1 |
+| Goals: destroy all won, leave one building (Orc 6), Lothar (Human 4), Garona (Orc 8), a dungeon's exit | **not tested** |
+| The objective lines' words | seen, 0.6.1 |
+| An objective turns green | **not tested**, 0.12.0 |
+| Campaign progress and lock | seen in part: Human 1 counted as won, Human 3 shown as locked, 0.10.0. Reset: **not tested** |
+| The briefing over the map, Alt+B, other languages | **not confirmed** |
+| Warcraft I's loading picture | **not confirmed**, 0.10.0 |
+| Main Menu > Campaign > Warcraft I | **not confirmed**. The Campaign screen was opened three times with 0.12.0 and left again; no mission was started from it, and what it showed is not known |
+| Warcraft II's own campaigns after that change | **not tested** |
+| The maps with units moved off blocked ground (ten maps) and Orc 10 A and B | copied to the test copy, **not tested** |
+| Warcraft I's sounds, names, briefing speech, menu drawings | not built for single player |
+| Anything of this in multiplayer | **not tested**; the plugin does nothing there |
+
+**Next up:** the play test of the rows above, then the list under "Do it now" just below.
 
 ## Do it now (set 2026-11-29)
 
@@ -1042,9 +1064,13 @@ Maps:
             tilesets": the notes are the README's "Winter and Wasteland: two tilesets
             Warcraft I never had" (and the README no longer says the plugin is not in
             the repository, which it has been since 2026-12-06)
-          - [ ] **Still to check: the minimap** (Maxx444, 2026-12-09: "double check the
-            minimap display to see if it looks right. I missed checking that"). Nobody
-            has looked at it in a game with the plugin's terrain; no log says how it
+          - [x] **The minimap in a match is right** (Maxx444, 2026-12-12: "all map tilesets
+            matched the minimap to the ground inside the played match"). The picture on
+            the setup screens is wrong, see the 0.4.2 points below. The finer points of
+            the list (dots, felled trees, a restart) were not reported one by one.
+            It was asked for by Maxx444, 2026-12-09 ("double check the
+            minimap display to see if it looks right. I missed checking that"). Until
+            then nobody had looked at it in a game with the plugin's terrain; no log says how it
             looks. Its colours come from a tileset's `<name>_mapColors.bin`, one of the
             fourteen files of a terrain lot, built from that lot's own tiles. To look at:
             - a forest map, a swamp map and a dungeon map, each under Forest, Winter,
@@ -1062,6 +1088,259 @@ Maps:
             - the map's small picture on the setup screen, if it shows one: it is
               drawn before the plugin has decided the terrain, so it may show the
               game's own colours or the last map's
+        - **The game's build 1.0.2.3110 (in the Test copy since 2026-12-09; Main is still
+          1.0.2.2818). Maxx444, 2026-12-10: "Update for the new game version". Plugin
+          0.4.2, built 2026-12-10, installed and switched on 2026-12-12 (Maxx444: yes), game
+          closed; seen in the game the same day (last points below).**
+          - What the update did to the port: the loader (host 2.239.0) knows the new build
+            (`build-guard: PASSED (208/208)`), and loads a plugin only for the builds its
+            `plugin.json` names, so 0.4.1 would be refused with `E_BUILD` (four other
+            plugins were, on 2026-12-10). The port's plugin was not tried: it stands as
+            disabled in the loader's list (who switched it off is not known)
+          - The plugin's own place in the game's program, the loading of a picture
+            (`StbiLoad`), moved from `0x107D70` to `0x1081C0`. Found by comparing the two
+            program files (the first 96 bytes of the routine, the places it calls left
+            out, match once in the new file), and the loader's own log of 2026-12-10
+            names the same place (`hooked StbiLoad @ 0x00f081c0`, the game at
+            `0x00e00000`). The whole routine was not compared end to end
+          - The four places of the looks' tables did not move: 20 uses of them in the old
+            program were found again in the new one, each with the same place; the data
+            part of the program has the same size
+          - The game's data: 85 files were written again by the update, 74 of them the
+            same byte for byte as the old build's. The 11 that changed are the text
+            files (`Strings\*.json`). No art, no table of a tileset. So nothing has to be
+            built again, and the built files are still handed over
+          - **0.4.2**: `plugin.json` names both builds; the picture load is hooked at
+            either place and the log says which build it took it for; anywhere else it
+            is left alone as before. The plugin's README has a new part, "A new build of
+            the game", on what to check at the next update
+          - Checked: 120 tests, the plugin's 60 also as a 32-bit program, lint clean (the
+            manifest's test now asks for both builds and for the two places)
+          - Not the port's to mend, seen in the loader's log: `basic-plugin`,
+            `w2r-build-logger`, `w2r-youtalk2much` and `w2r-custom-scenario-plus` are
+            refused with `E_BUILD` on the new build
+          - Installed 2026-12-12: program file, description and README the same as built
+            (sha256 `f966c873...107443`); version and sha256 set in the loader's
+            `state.json` (the old one kept beside it as `state.json.20261212-110806.bak`);
+            switched on with the loader's own command; its `verify` says ok. The 0.4.1
+            files are in `out/plugin/rollback-0.4.1`. One plugin folder and one switch
+            serve both games
+          - To look at now: the plugin's log should say "StbiLoad hooked,
+            0x1081C0 into the game's program (game build 1.0.2.3110)", and a port map
+            should show Warcraft I's units and terrain as before
+          - **Seen in the game 2026-12-12 (Maxx444's check, and the log
+            `2026-12-12_05-22.log`, loader 2.240.0):** the loader's build guard passed
+            (208 of 208), all four hooks are in, `StbiLoad` at `0x1081C0`. 12 loadings:
+            `W1 human04` twice, `W1 human01` four times, `W1 human03` once, and
+            `Dark Peninsula BNE` five times. Maxx444: `human01` and `human03` "both looked
+            good in each f5 setting"; the dungeon's minimap is right in HD and classic;
+            Warcraft II's own map looks normal. The port's maps were handed over as meant
+          - **Still missing, Maxx444 on `human04`:** "we don't have Ogres, Clerics or
+            wounded in the port yet" (they are stand-ins)
+          - [ ] **The map picture before a match is wrong** (Maxx444: in the map selection
+            of Custom Scenario and of multiplayer, and in the match's lobby). The
+            loader's log says `preview: tileset ... loaded` at those moments, and the
+            game did not ask for a tileset's colours through the plugin's hooks then, so
+            it looks as if the loader draws it from the game's own tileset, where the
+            port's tile numbers mean other ground. Not traced yet
+          - [x] **Memory filled on Warcraft II's own maps (mended in 0.4.3), in the link setup only as
+            far as is known.** Memory at the match starts: 1003 to 1180 MB on the port's
+            maps, then 1535, 2147, 2376, 2467, 2772 MB over the five loadings of the
+            stock map, and it did not go down again (2567, 2641, 2779 MB on `human01`
+            after). Loadings then took about 11 s instead of 3. Likely cause: 0.4.1 takes
+            the game's own picture under both names only where it hands a built one over;
+            on a stock map it asks by the real name only, and the two sheets at the top
+            of the loader's list stand there by the link's name
+            - **0.4.3, built and installed 2026-12-12 (Maxx444: yes), seen working 2026-12-14**: for the two big sheets the copy
+              under the link's name is taken and freed first on such maps too, and the
+              match's report counts it. Checked: 122 tests, the plugin's 62 also as a
+              32-bit program, lint clean. The tests do not run the game's hook, so it is
+              not proven: the loader's log shows two sheets started early at every
+              loading, but has no list of pictures for a stock map's loading, and the
+              climb was not an even 490 MB each time
+            - To look at: one stock map loaded five times in one launch, through the
+              link. Good is: the memory at the match starts stays level, and the report
+              says "2 of the game's own big sheets were also taken"
+            - **Passed** (Maxx444's sitting, log `2026-12-14_06-07.log`): 24 loadings in one
+              launch, 19 of them `Dark Peninsula BNE`. Its matches began at 935 to 1297 MB
+              with no climb, loaded in about 1.4 s, and the 2 spare sheets were freed every
+              time; nothing of the port's was refused
+            - To keep an eye on: the largest free piece went up and down, 1485 MB at most
+              and 464 MB at the end, and the last two port maps took 4.4 and 5.2 s instead
+              of 3. Not new in 0.4.3: in the sitting of 2026-12-12 it fell from 1606 to
+              265 MB. Still enough for the big sheets (about 245 MB each)
+          - **0.5.0, built 2026-12-14, installed 2026-12-16 (Maxx444: yes), tried 2026-12-20 and 2026-12-29: the first step of the mission end,
+            logging only** (`mission_log.rs`). Counts who asks `PlayerHasAssets` and notes
+            each change of `PlayerMatchResult`, on the port's maps in single player; switch
+            on the plugin's card, off by default; the hook passes every call on unchanged
+            - Installed with the game closed: sha256 `aa452ea4...e6628` set in the loader's
+              `state.json` (the old one kept as `state.json.20261216-073812.before-0.5.0.bak`),
+              0.4.3 in `out/plugin/rollback-0.4.3`; the loader's `verify` says ok. It stands
+              switched off in the loader's list, as it was before
+            - Also mended: a damaged map file could have kept the reading of its tileset
+              going for ever in the 32-bit game (`MapKind::of_map`)
+            - To look at: one port map won and one lost by the game's own rule, with the
+              switch and Debug Log on before the map is loaded. The observer plugin hooks
+              the same routine, so it is best off for this test: the places in the list
+              could otherwise be its own
+            - **Read 2026-12-29, one Victory (`human01`) and two Defeats (`human01`, `orc01`)
+              in Custom Scenario: neither signal shows the end of a single-player match.**
+              `PlayerHasAssets` was not called once (662.9, 429.7 and 414.4 s), and
+              `PlayerMatchResult` stayed 0 for all eight players, also with the Defeat box up
+            - Why, read in the 3117 program (places from where it is loaded; not yet watched in
+              a running game): `CheckMatchEnd` (`0xF4D70`), which asks `PlayerHasAssets` and
+              writes the results, is only chosen when the byte at `0x522F5B` is set, which
+              fits a networked match. Otherwise the game picks a check by the map's goal
+              number (`0x5191C4`) and keeps it as a pointer at `0x53766C`. Those checks share
+              `0xF46E0`, which counts units itself, and end the match by putting the lose
+              step (`0xF4500`) or the win step (`0xF4540`) in that pointer
+            - The game runs the chosen check every 50 steps of the match, so the win or lose
+              step stands in the pointer for a while before it is run
+          - **0.5.1, built and installed 2026-12-29 (Maxx444: yes), seen working the same day: logs that
+            pointer and the goal number**, each change with its time, under the same switch.
+            Changes nothing. It first looks for four of the game's own instructions that use
+            those places, and leaves them alone where they are not found (2818)
+            - Installed with the game closed: sha256 `c242b44c...904eba` in the loader's
+              `state.json` (the old one kept as `state.json.20261229-035445.before-0.5.1.bak`),
+              0.5.0 in `out/plugin/rollback-0.5.0`. The loader's command-line tool (2.11.0)
+              cannot read the whole `state.json` any more, nor the one from before: it does
+              not know the permission `game.sim`, which `w2r-triggers` has. The port's
+              plugin alone, in a folder of its own, passes its `verify`
+            - **The switcher turns Triggers off for the Test copy** (Maxx444, 2026-12-29:
+              "put this in the switcher"; `tools\battlenet-switch.ps1`, not committed), so
+              that only the game ends a match there. Main's own on/off is kept in
+              `AppData\Local\W2R-switch\triggers-main.txt` (set to on by hand the first
+              time) and put back by a switch to Main; `-To status` shows both. Where the
+              loader's command-line tool refuses with `bad_capability`, the switcher now
+              writes the plugin's on/off into `state.json` itself, a copy kept, the game
+              closed: without that it could not switch the port's plugin or Smarter AI
+              either. Tried on made-up folders, both ways; not yet run for real
+            - To look at: one short win and one short loss on a port map in single player.
+              Good is: "the WIN step" and "the LOSE step" at the end of each
+            - **Confirmed 2026-12-29** (log `2026-12-29_04-05.log`): `orc04` lost, the
+              pointer went from `0xF4820` to the LOSE step at 94.9 s; `orc02` won, to the
+              WIN step at 911.1 s; the game's Defeat and Victory boxes followed. Nothing else
+              changed the pointer. The goal number is 256 on both, which is what the game
+              gives every custom map, so it says nothing of the level's own goal
+            - Triggers was still loaded in that launch (off from the next one on)
+          - [ ] **0.6.0, Warcraft I's goals: built and installed 2026-12-29 (Maxx444: yes)**
+            (Maxx444 chose to go straight to a version that ends the match). What each goal
+            asks was read in Warcraft I Remastered's program; the rules are in the plugin's
+            README, "Warcraft I's goals". `goals.rs` puts a check of its own in the pointer's
+            place at the start of a match and ends it with the game's own win or lose step
+            - Checked without the game: the seven more places in the game's program are found in
+              builds 3117 and 3110 and not in 2818; of the 187 maps 82 have a goal the plugin
+              judges, the other 105 are maps for two players; the units in each map's own file
+              are where its `.w1r` says; tests and lint pass, 64-bit and 32-bit
+            - Kept in `out/plugin/built-0.6.0`, sha256 `ba586b41...b9f22e`
+            - Not covered: saved games, maps for two players and fan levels keep the game's own
+              rules
+            - The 187 `.w1r` files are beside the maps on the test copy; the maps there are
+              the same as a fresh run of the converter makes
+            - **Seen in the game 2026-12-29**: `human01` won at 491.4 s and `orc01` at 426.5 s, both
+              by building, with the enemy still alive. `orc04` was **not** judged: 30 of 50 units
+              found in their places, so its victory and its defeat were Warcraft II's
+            - Still to look at: Orc 6 with one building left, Human 4 with Lothar at the exit, Orc 8
+              and a dungeon
+          - [ ] **0.6.1: orc04, and the Objectives box. Built and installed 2026-12-29 (Maxx444: yes), seen in the game the same day**
+            - Why `orc04` was not judged: when the game loads a map it turns every unit into its
+              owner's race. The human side's 19 Ogres become Knights and Griselda a Footman, the
+              20 that were missing. `one_d01`, `one_d03` and `one_d07` would have failed the same
+              way; `one_d04`, `one_d05`, `one_d06` and `orc08` have such units too, but few enough.
+              0.6.1 takes a unit for the one on the map in either race's shape
+            - On `orc01` 1 of 19 was missing for another reason, not known; 0.6.1 logs which
+            - The Objectives box says the level's own goal in the port's words, in place of
+              "Destroy your enemies"; for that two routines of the game's are hooked
+            - `orc04` by Warcraft I's rules asks for all 17 Slimes too, they are units of player 1
+            - Checked without the game: tests and lint pass; the drawing code is found in all
+              three game builds; all 82 maps with a goal pass with the race change applied.
+              Kept in `out/plugin/built-0.6.1`, sha256 `b1a9c4b5...be7dff`
+            - **Seen 2026-12-29**: defeats by Warcraft I's rules on `orc01`, `orc04` (judged: 49 of 50
+              units found), `human04` and `human01`; the Objectives box said the right goal on each
+              (Maxx444). Missing at the start: a gold mine on `orc01`, one Ogre on `orc04`
+          - [ ] **0.7.0: the order of the campaigns and the completion tree. Built 2026-12-30, not
+            installed.** On the plugin's card: each side's twelve missions as won, next or later,
+            with wins and losses, and "Reset campaign progress", which asks first. Counts only what
+            the plugin judged. Kept in `campaign.txt` in the plugin's data folder; a reset puts the
+            old file aside. Not in it: starting a mission from the plugin, briefings, cutscenes
+            - Tests and lint pass. Kept in `out/plugin/built-0.7.0`, sha256 `2ffec071...4ce81f`
+          - [ ] **0.8.0: the briefings. Built 2026-12-30, not installed; has 0.7.0 in it.** Name, story
+            and goals of a mission, read at run time from the player's own Warcraft I, in the
+            game's language. Over the map at the start (Alt+B shuts and opens it; gone after a
+            minute; not put up where the loader gives no key; the game is not paused), and on the plugin's card for the next mission. No text
+            of the game's is in the plugin, its logs or this repository
+            - All 24 briefings read and fit in all 11 languages (test on the installed games, with
+              letter widths assumed). To be seen in the game: the letters' real size, the keys, the
+              language, and whether the panel is in the way
+            - Tests and lint pass. Kept in `out/plugin/built-0.8.0`, sha256 `a48d6a98...5e51b70`
+            - Not in it: speech, the picture behind, pages after a mission, starting a mission
+          - [ ] **0.9.0: the campaign lock, as Warcraft II's own campaigns have it (asked for by
+            Maxx444, 2026-12-30). Built and installed 2026-12-30 (Maxx444: yes), not seen in the game yet; has
+            0.7.0 and 0.8.0 in it.** A count
+            of missions won for each side: the next is open, later ones are locked. A match on a
+            locked mission does not count, and a note over the map says what to win first
+            - Not a full lock: the maps still start from the list of custom scenarios. The game's
+              own lock would need the missions in its expansion campaigns' places; not decided
+            - Warcraft II's own campaigns and its progress file are not touched
+            - Tests and lint pass. Kept in `out/plugin/built-0.9.0`, sha256 `b18e222b...f0472812`
+          - [ ] **0.10.0: Warcraft I's loading picture on the port's maps, unless another plugin or a
+            changed file has another there (asked for by Maxx444, 2026-12-30). Built and installed
+            2026-12-30 (Maxx444: yes), not seen in the game yet.** Read from the player's own Warcraft I at run time; no file is changed
+            - The picture the game would show is compared with Warcraft II's own, pixel for pixel,
+              before it is replaced. The known one is that of Main and the test copy (1.0.2.3117)
+            - Tests and lint pass. Kept in `out/plugin/built-0.10.0`, sha256 `18bb319c...f2031a45`
+          - [ ] **0.11.0: Main Menu > Campaign asks for Warcraft I or Warcraft II (asked for by Maxx444,
+            2026-12-30). Built 2026-12-30, installed the same day as part of 0.12.0.** Warcraft II: the game's own screen, untouched.
+            Warcraft I: the side, its missions with the lock, the briefing, Start. No use of the
+            expansion campaigns' places or of `GlobalSave.json`
+            - How: hooks on `BeginNamedWindow` and `DrawMenuButton`; a mission starts through the game's
+              own custom scenario screen and its Start routine (0x1294F0 in 3110 and 3117, 0x1290B0 in
+              2818, checked before use)
+            - To be seen in the game: all of it. The sizes, the text's colour on the parchment, the
+              start, and that Warcraft II's campaigns still work
+            - Not in it: the drawings and a Warcraft I logo; going back to the missions after a match
+            - Tests and lint pass. Kept in `out/plugin/built-0.11.0`, sha256 `ce6f9b8a...318abbe8`
+          - [ ] **0.12.0: an objective turns green when it is fulfilled (asked for by Maxx444, 2026-12-30).
+            Built and installed 2026-12-30 (Maxx444: yes), not seen in the game yet.** It holds 0.11.0 as well. The lines are those of 0.6.1, in
+            the same place; each is judged by its own part of the rule that ends the match
+            - The loader's green is for Warcraft II's own missions only, so the plugin colours its own lines
+            - A line goes back to white if what it asked for is lost again (a farm burns down)
+            - All lines green is the same as won, so a level with one objective shows its green only just
+              before the Victory screen. Best seen on `human01` and `orc01` (six farms, a barracks)
+            - To be seen in the game: the green itself, whose shade was taken from a picture
+            - Tests and lint pass. Kept in `out/plugin/built-0.12.0`, sha256 `9341c688...4bad33b6`
+          - [ ] **Units and mines that were missing at the start: cause found and maps mended
+            2026-12-30, in the test copy (Maxx444: yes), not seen in the game yet**
+            - Warcraft II leaves out a unit or building when a cell it stands on is blocked (trees, rock, water).
+              On the eight missions compared with the logs this says exactly what was missing: the
+              mines of `human02` and `orc01` and an Ogre of `orc04`
+            - The converter now moves a unit to the nearest open cell, and a building up to three
+              cells (`--reach`). What finds no place stays and is marked `doubtful`. Ten of the 187
+              maps changed: `human02`, `human12`, `orc01`, `orc04`, `orc06`, `orc07`, `orc08`, `orc11`,
+              `demo01`, `one_d02`. On `orc11` two of them are the player's own Warlock and Necrolyte
+            - `orc10`: the mine is on open water, and the nearest place is five cells off. To compare:
+              `W1 orc10` (mine left at 27,27) and `W1 orc10 B` (mine at 22,24). B does not count for the campaign
+            - The old maps are kept in the test copy, in `port-map-backups`
+          - **Lists made 2026-12-30** of what is still Warcraft II's, for art, sound, units and
+            menus. In short: 11 of 27 kinds of unit and 15 of 19 buildings have their own picture; no
+            name is changed (17 units and 10 buildings differ); no sound is handed over in single player
+          - **Decided by Maxx444, 2026-12-30:** no file of Warcraft II's is replaced where that can be
+            helped: new files, or Warcraft I's read while the game runs. Farm, lumber mill and gold mine, for which
+            Warcraft I has no sound: the player chooses at the first install, Warcraft II's or none. Open: which of
+            Warcraft I's four axe sounds is used
+            - Open, from 0.6.1: the Ogres of a human side **look** like Knights in the game (8 maps); the map
+              cannot say otherwise, so changing them back would be the plugin's
+          - **Game build 1.0.2.3117** (in Main on 2026-12-15; Maxx444 is moving the test copy
+            to it): 0.5.0 names it too. Compared with 3110 file against file on 2026-12-16:
+            `StbiLoad` is at the same place, `0x1081C0`, and is the same routine (2048 bytes
+            alike, the places it calls apart); every use of the four looks' tables is at the
+            same place; the program's parts have the same sizes. Not seen in the game yet:
+            the loader's own check of the build must pass too (`build-guard: PASSED`)
+          - **The safeguard of 0.4.1 was needed for the first time, and worked**: at the
+            last loading (`human01`, 05:46) the game did not take the orc sheet; the
+            log says "NOT taken by the game: 1 (orc); 3 more of the same lots left as
+            the game's own", and the loader's log has the warning. So the orcs of that
+            match were Warcraft II's
         - Checked: 116 tests, lint clean (4 new in the plugin: the kind of map from a map
           file, the wall table's name, the decision, a terrain lot found by the kind of map;
           2 new in the tool: a frame played as a loop, a building's name in each tileset)

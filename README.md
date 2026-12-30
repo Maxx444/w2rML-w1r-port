@@ -115,6 +115,9 @@ from Blizzard's art and are ignored by git.
 - Our code is written fresh from the game files. Format knowledge was also read from the Wargus project
   (`war1gus`, GPL-2.0); no code is copied or translated from it.
 - Warcraft II side: PUDForge (MIT) and Beau's `w2r-sdk` (MIT) may be linked or ported, with credit.
+- [RuneFoundry](https://github.com/pudforge/RuneFoundry) (MIT, Copyright (c) 2026 pudforge) by
+  [Milestone](https://discord.com/users/506521863674134540): used as a reference for Warcraft II
+  Remastered mission objectives and AI scripts. Not bundled; not a substitute for the W2R Mod Loader.
 
 ## License
 
