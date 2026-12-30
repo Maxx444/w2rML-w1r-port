@@ -20,7 +20,7 @@
 # If the installed game is still parked under "... (stock, parked)" from the older way of
 # switching, it is given its own name back; that step asks for administrator rights.
 #
-# Five things ride along with a switch:
+# These things ride along with a switch:
 #   - going to the copy, the Mod Loader's part in the game (x86\version.dll) is copied from the
 #     installed game if the copy's is older. The old file is kept beside it as a .bak. It is
 #     never copied the other way.
@@ -35,6 +35,25 @@
 #     the other game's is put back. With none to put back the loader starts a new one.
 #   - the Warcraft I Port plugin (w1r-port): switched off for Main and on for the test copy, with
 #     the Mod Loader app's own disable and enable commands.
+#   - the Mod Loader's automatic updates (auto_update in config\host.json): off for the test copy,
+#     on for Main (Maxx444, 2026-12-16), so a replay run in the test copy keeps the loader it was
+#     started with. Only that one value is changed, after a copy of the file is kept beside it, and
+#     only while the game is closed (the loader writes host.json while it runs).
+#   - the classic (war2.ru) sign-in: the loader setting classic_games in
+#     config\host.json is turned off for the test copy, so it never signs in to war2.ru
+#     (Maxx444, 2026-12-18). Main's own values are kept in AppData\Local\W2R-switch\classic-main.txt
+#     and put back when switching to Main. Same care as auto_update (copy kept, game closed).
+#   - the Smarter AI plugin (w2r-smarter-ai): switched off for the test copy (Maxx444, 2026-12-18), so
+#     replay runs there play the computers as recorded. Main's on/off is kept in
+#     AppData\Local\W2R-switch\smarter-ai-main.txt and put back when switching to Main.
+#     Its VERSION: switching to Main puts in the newest release from the Mod Loader's plugin index
+#     (Maxx444, 2026-12-20; before that Main kept the newest build). The test copy's version is left
+#     alone, as the plugin is off there. A build that was in instead of the release is kept in
+#     Saved Games\Warcraft2Remastered\W2R-switch\smarter-ai\build (the release in \release); the DLL's
+#     sha256 and the version are written into config\state.json (only that plugin's entry, game closed).
+#   - the Triggers plugin (w2r-triggers): switched off for the test copy (Maxx444, 2026-12-29), so
+#     that only the game itself ends a match there. Main's on/off is kept in
+#     AppData\Local\W2R-switch\triggers-main.txt and put back when switching to Main.
 #   - the Battle.net account. Battle.net signs in with the first of its saved accounts, so the
 #     account picked for the game being switched to is moved to the front of that list
 #     (Battle.net.config, kept as Battle.net.config.before-switch first). The picks are asked for
@@ -50,6 +69,11 @@ param(
     [string]$BnetApp = 'C:\Program Files (x86)\Battle.net\Battle.net Launcher.exe',
     [string]$AgentDb = "$env:ProgramData\Battle.net\Agent\product.db",
     [string]$Picks = "$env:LOCALAPPDATA\W2R-switch\accounts.txt",
+    [string]$ClassicKeep = "$env:LOCALAPPDATA\W2R-switch\classic-main.txt",
+    [string]$AiKeep = "$env:LOCALAPPDATA\W2R-switch\smarter-ai-main.txt",
+    [string]$TriggersKeep = "$env:LOCALAPPDATA\W2R-switch\triggers-main.txt",
+    # Where the two Smarter AI versions are kept between switches. Left out: beside the w2r folder.
+    [string]$AiSets = '',
     # The Mod Loader app, for switching a plugin on and off. Where it is left out: the installed game's.
     [string]$Loader = '',
     [switch]$Yes,
@@ -64,6 +88,9 @@ $CopyAside = "$Copy (set aside)"
 if (-not $Loader) { $Loader = Join-Path $Install 'mods\W2R Mod Loader\w2r-loader.exe' }
 # The plugin that is on in the test copy and off in Main.
 $PortPlugin = 'w1r-port'
+$AiPlugin = 'w2r-smarter-ai'
+$TriggersPlugin = 'w2r-triggers'
+if (-not $AiSets) { $AiSets = Join-Path (Split-Path $Root) 'W2R-switch\smarter-ai' }
 
 # ---------------------------------------------------------------- folders and the link
 
@@ -327,9 +354,29 @@ function Get-PluginOn {
     return [bool]$entry.Value.enabled
 }
 
+# Changes only the "enabled" value of one plugin's entry in config\state.json. A copy is kept beside
+# it first. For when the Mod Loader app cannot do it (see Set-PluginOn).
+function Set-PluginEnabledText {
+    param([string]$Root, [string]$Id, [bool]$On)
+    $file = Join-Path $Root 'config\state.json'
+    $text = [IO.File]::ReadAllText($file)
+    $at = $text.IndexOf('"' + $Id + '":{')
+    if ($at -lt 0) { throw "no entry for $Id in state.json" }
+    $end = $text.IndexOf('}', $at)
+    $entry = $text.Substring($at, $end - $at)
+    $value = ([string]$On).ToLower()
+    $new = [regex]::Replace($entry, '("enabled":)(true|false)', { param($m) $m.Groups[1].Value + $value }, 1)
+    if ($new -eq $entry) { return }
+    Copy-Item -LiteralPath $file -Destination "$file.$(Get-Date -Format 'yyyyMMdd-HHmmss-fff').before-switch.bak" -ErrorAction Stop
+    [IO.File]::WriteAllText($file, $text.Substring(0, $at) + $new + $text.Substring($end), (New-Object Text.UTF8Encoding $false))
+}
+
 # Switches a plugin on or off with the Mod Loader app's own command. Says what it did.
+# App 2.11.0 refuses every command ("bad_capability") once any plugin has a permission it does not
+# know, as w2r-triggers has (game.sim, 2026-12-29). Only then is the value written here instead,
+# with the game closed.
 function Set-PluginOn {
-    param([string]$Loader, [string]$Root, [string]$Id, [bool]$On)
+    param([string]$Loader, [string]$Root, [string]$Id, [bool]$On, [switch]$Trial)
     $word = 'off'
     if ($On) { $word = 'on' }
     $now = Get-PluginOn $Root $Id
@@ -339,8 +386,244 @@ function Set-PluginOn {
     $command = 'disable'
     if ($On) { $command = 'enable' }
     $said = (& $Loader --root $Root $command $Id 2>&1 | Out-String).Trim()
+    if ((Get-PluginOn $Root $Id) -eq $On) { return "Plugin ${Id}: switched $word." }
+    if ($said -notlike '*bad_capability*') { return "Plugin ${Id}: NOT switched $word. The Mod Loader app said: $said" }
+    if (-not $Trial -and @(Get-Process | Where-Object { $_.ProcessName -eq 'Warcraft II' }).Count) {
+        return "Plugin ${Id}: NOT switched $word, the game is running. Close it and run this again."
+    }
+    Set-PluginEnabledText $Root $Id $On
     if ((Get-PluginOn $Root $Id) -ne $On) { return "Plugin ${Id}: NOT switched $word. The Mod Loader app said: $said" }
-    return "Plugin ${Id}: switched $word."
+    return "Plugin ${Id}: switched $word (written into state.json, which the Mod Loader app refused to read)."
+}
+
+# Smarter AI and Triggers: off for the test copy, Main's own on/off put back for Main (kept in $Keep in between). Says what it did.
+function Set-OffInCopy {
+    param([string]$Loader, [string]$Root, [string]$Id, [bool]$ToCopy, [string]$Keep, [switch]$Trial)
+    $now = Get-PluginOn $Root $Id
+    if ($null -eq $now) { return "Plugin ${Id}: not installed, or the Mod Loader's settings could not be read. Nothing changed." }
+    if ($ToCopy) {
+        if (-not (Test-Path -LiteralPath $Keep)) {   # never overwrite Main's value with the test copy's
+            New-Item -ItemType Directory -Force -Path (Split-Path $Keep) | Out-Null
+            [IO.File]::WriteAllText($Keep, ([string]$now).ToLower())
+        }
+        return Set-PluginOn $Loader $Root $Id $false -Trial:$Trial
+    }
+    if (-not (Test-Path -LiteralPath $Keep)) { return "Plugin ${Id}: left as it is (no Main value kept)." }
+    $want = ([IO.File]::ReadAllText($Keep).Trim() -eq 'true')
+    $said = Set-PluginOn $Loader $Root $Id $want -Trial:$Trial
+    if ($said -notlike '*NOT switched*') { Remove-Item -LiteralPath $Keep -Force }
+    return $said
+}
+
+# ---------------------------------------------------------------- Smarter AI versions
+
+# The version in a plugin folder's plugin.json, or $null.
+function Get-FolderVersion {
+    param([string]$Folder)
+    $file = Join-Path $Folder 'plugin.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    try { return [string]([IO.File]::ReadAllText($file) | ConvertFrom-Json).version } catch { return $null }
+}
+
+# The newest version of a plugin in the Mod Loader's cached plugin index, or $null.
+function Get-IndexLatest {
+    param([string]$Root, [string]$Id)
+    $file = Join-Path $Root 'cache\index.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    try { $index = [IO.File]::ReadAllText($file) | ConvertFrom-Json } catch { return $null }
+    $entry = $index.plugins | Where-Object { $_.id -eq $Id } | Select-Object -First 1
+    if ($null -eq $entry) { return $null }
+    $best = $null
+    foreach ($v in $entry.versions) {
+        try { $ver = [version]$v.version } catch { continue }
+        if ($null -eq $best -or $ver -gt $best) { $best = $ver }
+    }
+    if ($null -eq $best) { return $null }
+    return $best.ToString()
+}
+
+# Copies every file of one plugin folder over another (the target's other files are removed first).
+function Copy-PluginFiles {
+    param([string]$From, [string]$Into)
+    New-Item -ItemType Directory -Force -Path $Into | Out-Null
+    Get-ChildItem -LiteralPath $Into -File | Remove-Item -Force
+    Get-ChildItem -LiteralPath $From -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Into $_.Name) -Force }
+}
+
+# Writes version and sha256 into one plugin's entry of config\state.json, leaving the rest of the
+# file as the loader wrote it (compact, no new line at the end). A copy is kept beside it first.
+function Set-PluginPin {
+    param([string]$Root, [string]$Id, [string]$Version, [string]$Sha)
+    $file = Join-Path $Root 'config\state.json'
+    $text = [IO.File]::ReadAllText($file)
+    $at = $text.IndexOf('"' + $Id + '":{')
+    if ($at -lt 0) { throw "no entry for $Id in state.json" }
+    $end = $text.IndexOf('}', $at)
+    $entry = $text.Substring($at, $end - $at)
+    $new = [regex]::Replace($entry, '("version":")[^"]*(")', { param($m) $m.Groups[1].Value + $Version + $m.Groups[2].Value }, 1)
+    $new = [regex]::Replace($new, '("sha256":")[0-9a-fA-F]*(")', { param($m) $m.Groups[1].Value + $Sha + $m.Groups[2].Value }, 1)
+    if ($new -eq $entry) { return }
+    Copy-Item -LiteralPath $file -Destination "$file.before-switch.bak" -Force
+    [IO.File]::WriteAllText($file, $text.Substring(0, $at) + $new + $text.Substring($end), (New-Object Text.UTF8Encoding $false))
+}
+
+# Puts one kept set of Smarter AI files in place and pins it. Says what it did.
+function Install-AiSet {
+    param([string]$Root, [string]$Id, [string]$Set, [string]$What)
+    $plugin = Join-Path $Root "plugins\$Id"
+    $manifest = [IO.File]::ReadAllText((Join-Path $Set 'plugin.json')) | ConvertFrom-Json
+    $dll = Join-Path $Set $manifest.entry
+    if (-not (Test-Path -LiteralPath $dll)) { return "Smarter AI version: NOT changed, the kept $What set has no $($manifest.entry)." }
+    $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $dll).Hash.ToLower()
+    $was = Get-FolderVersion $plugin
+    $live = Join-Path $plugin $manifest.entry
+    if ((Test-Path -LiteralPath $live) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $live).Hash.ToLower() -eq $sha) {
+        Set-PluginPin $Root $Id $manifest.version $sha
+        return "Smarter AI version: already $($manifest.version) ($What)."
+    }
+    Copy-PluginFiles $Set $plugin
+    Set-PluginPin $Root $Id $manifest.version $sha
+    return "Smarter AI version: $was -> $($manifest.version) ($What)."
+}
+
+# Main: the newest release in the Mod Loader's plugin index (Maxx444, 2026-12-20). Test copy: left
+# as it is (the plugin is switched off there). A build that is not the release (e.g. a hand-installed
+# draft) is kept in $Sets\build before the release goes in, so it is not lost.
+# The game must be closed (the loader rewrites state.json when it ends).
+function Set-AiVersion {
+    param([string]$Loader, [string]$Root, [string]$Id, [bool]$ToCopy, [string]$Sets)
+    $plugin = Join-Path $Root "plugins\$Id"
+    $now = Get-FolderVersion $plugin
+    if ($null -eq $now -or $null -eq (Get-PluginOn $Root $Id)) { return "Smarter AI version: not installed. Nothing changed." }
+    if ($ToCopy) { return "Smarter AI version: left at $now (the plugin is off in the test copy)." }
+    $buildSet = Join-Path $Sets 'build'
+    $relSet = Join-Path $Sets 'release'
+    New-Item -ItemType Directory -Force -Path $Sets | Out-Null
+    $release = Get-IndexLatest $Root $Id
+    if (-not $release) { return "Smarter AI version: NOT changed, the plugin index (cache\index.json) does not list $Id." }
+    if ($now -eq $release) {
+        Copy-PluginFiles $plugin $relSet
+        return Install-AiSet $Root $Id $relSet 'release, for Main'
+    }
+    Copy-PluginFiles $plugin $buildSet   # keep the build that was in
+    $backup = Join-Path $Root "cache\$Id-$release-backup"
+    if ((Get-FolderVersion $relSet) -ne $release -and (Get-FolderVersion $backup) -eq $release) {
+        Copy-PluginFiles $backup $relSet   # a copy the loader install left behind earlier
+    }
+    if ((Get-FolderVersion $relSet) -ne $release) {
+        # Fetch the release the loader's own way, then keep its files.
+        if (-not (Test-Path -LiteralPath $Loader)) { return "Smarter AI version: NOT changed, release $release is not kept and the Mod Loader app was not found." }
+        $said = (& $Loader --root $Root install "$Id@$release" 2>&1 | Out-String).Trim()
+        if ((Get-FolderVersion $plugin) -ne $release) {
+            Copy-PluginFiles $buildSet $plugin   # put the build back as it was
+            return "Smarter AI version: NOT changed, release $release could not be installed. The Mod Loader app said: $said"
+        }
+        Copy-PluginFiles $plugin $relSet
+    }
+    return Install-AiSet $Root $Id $relSet "release, for Main (build $now kept in $buildSet)"
+}
+
+# ---------------------------------------------------------------- the Mod Loader's automatic updates
+
+# auto_update in config\host.json: $true, $false, or $null when it cannot be read.
+function Get-AutoUpdate {
+    param([string]$Root)
+    $file = Join-Path $Root 'config\host.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $found = [regex]::Matches([IO.File]::ReadAllText($file), '"auto_update"\s*:\s*(true|false)')
+    if ($found.Count -ne 1) { return $null }
+    return $found[0].Groups[1].Value -eq 'true'
+}
+
+# Sets auto_update and leaves every other byte of host.json as it was. Says what it did.
+function Set-AutoUpdate {
+    param([string]$Root, [bool]$On, [switch]$Trial)
+    $word = 'off'
+    if ($On) { $word = 'on' }
+    $file = Join-Path $Root 'config\host.json'
+    $now = Get-AutoUpdate $Root
+    if ($null -eq $now) { return "Mod Loader automatic updates: NOT switched $word, auto_update was not found once in $file" }
+    if ($now -eq $On) { return "Mod Loader automatic updates: already $word." }
+    if (-not $Trial -and @(Get-Process | Where-Object { $_.ProcessName -eq 'Warcraft II' }).Count) {
+        return "Mod Loader automatic updates: NOT switched $word, the game is running. Close it and run this again."
+    }
+    $text = [IO.File]::ReadAllText($file)
+    $new = [regex]::Replace($text, '("auto_update"\s*:\s*)(true|false)', { param($m) $m.Groups[1].Value + $word.Replace('on', 'true').Replace('off', 'false') }, 1)
+    $backup = "$file.$(Get-Date -Format 'yyyyMMdd-HHmmss').before-switch.bak"
+    Copy-Item -LiteralPath $file -Destination $backup -ErrorAction Stop
+    [IO.File]::WriteAllText($file, $new, (New-Object Text.UTF8Encoding $false))
+    if ((Get-AutoUpdate $Root) -ne $On) { return "Mod Loader automatic updates: NOT switched $word. Check $file (the old one is $(Split-Path $backup -Leaf))." }
+    return "Mod Loader automatic updates: switched $word."
+}
+
+# ---------------------------------------------------------------- the classic (war2.ru) sign-in
+
+# The loader setting that uses the classic account: classic_games (lists the classic server's games). With it on,
+# the loader signs in to war2.ru when the game starts. Only keys the loader knows may be in host.json.
+$ClassicKeys = @('classic_games')   # classic_chat is NOT a host.json key: adding it made the loader refuse the whole file (2026-12-18)
+
+# A boolean in config\host.json: 'true', 'false', 'absent' (the loader's default applies), or $null when unreadable.
+function Get-HostBool {
+    param([string]$Root, [string]$Key)
+    $file = Join-Path $Root 'config\host.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $found = [regex]::Matches([IO.File]::ReadAllText($file), '"' + $Key + '"\s*:\s*(true|false)')
+    if ($found.Count -gt 1) { return $null }
+    if ($found.Count -eq 0) { return 'absent' }
+    return $found[0].Groups[1].Value
+}
+
+# host.json text with $Key set to 'true'/'false' (added before the last } when absent) or removed ('absent').
+function Set-HostBoolText {
+    param([string]$Text, [string]$Key, [string]$Value)
+    $pat = '"' + $Key + '"\s*:\s*(true|false)'
+    if ($Value -eq 'absent') {
+        $t = [regex]::Replace($Text, ',\s*' + $pat, '', 1)
+        return [regex]::Replace($t, $pat + '\s*,?', '', 1)
+    }
+    if ([regex]::IsMatch($Text, $pat)) { return [regex]::Replace($Text, $pat, ('"' + $Key + '":' + $Value), 1) }
+    $end = $Text.LastIndexOf('}')
+    return $Text.Substring(0, $end) + ',"' + $Key + '":' + $Value + $Text.Substring($end)
+}
+
+# Test copy: remembers Main's two values (in $Keep) and turns both off, so the test copy never signs in to war2.ru.
+# Main: puts the remembered values back (Maxx444, 2026-12-18). Only those two keys change, after a .before-switch.bak copy,
+# and only while the game is closed. Says what it did.
+function Set-ClassicSignIn {
+    param([string]$Root, [bool]$ToCopy, [string]$Keep, [switch]$Trial)
+    $file = Join-Path $Root 'config\host.json'
+    $now = @{}
+    foreach ($k in $ClassicKeys) { $now[$k] = Get-HostBool $Root $k; if ($null -eq $now[$k]) { return "Classic (war2.ru) sign-in: NOT changed, $k could not be read in $file" } }
+    if ($ToCopy) {
+        $want = @{}; foreach ($k in $ClassicKeys) { $want[$k] = 'false' }
+        $off = @($ClassicKeys | Where-Object { $now[$_] -eq 'false' }).Count -eq $ClassicKeys.Count
+        if ($off) { return 'Classic (war2.ru) sign-in: already off.' }
+        if (-not (Test-Path -LiteralPath $Keep)) {   # never overwrite Main's values with the test copy's
+            New-Item -ItemType Directory -Force -Path (Split-Path $Keep) | Out-Null
+            [IO.File]::WriteAllLines($Keep, [string[]]@($ClassicKeys | ForEach-Object { "$_=$($now[$_])" }))
+        }
+        $word = 'off'
+    } else {
+        if (-not (Test-Path -LiteralPath $Keep)) { return 'Classic (war2.ru) sign-in: left as it is (no Main values kept).' }
+        $want = @{}
+        foreach ($l in [IO.File]::ReadAllLines($Keep)) { $p = $l.Split('=', 2); if ($p.Count -eq 2 -and $ClassicKeys -contains $p[0]) { $want[$p[0]] = $p[1] } }
+        if ($want.Count -ne $ClassicKeys.Count) { return "Classic (war2.ru) sign-in: NOT put back, $Keep is not as expected" }
+        $word = 'back as it was in Main'
+    }
+    $same = @($ClassicKeys | Where-Object { $now[$_] -eq $want[$_] }).Count -eq $ClassicKeys.Count
+    if (-not $same) {
+        if (-not $Trial -and @(Get-Process | Where-Object { $_.ProcessName -eq 'Warcraft II' }).Count) {
+            return "Classic (war2.ru) sign-in: NOT switched $word, the game is running. Close it and run this again."
+        }
+        $text = [IO.File]::ReadAllText($file)
+        foreach ($k in $ClassicKeys) { $text = Set-HostBoolText $text $k $want[$k] }
+        $backup = "$file.$(Get-Date -Format 'yyyyMMdd-HHmmss').before-switch.bak"
+        Copy-Item -LiteralPath $file -Destination $backup -ErrorAction Stop
+        [IO.File]::WriteAllText($file, $text, (New-Object Text.UTF8Encoding $false))
+        foreach ($k in $ClassicKeys) { if ((Get-HostBool $Root $k) -ne $want[$k]) { return "Classic (war2.ru) sign-in: NOT switched $word. Check $file (the old one is $(Split-Path $backup -Leaf))." } }
+    }
+    if (-not $ToCopy) { Remove-Item -LiteralPath $Keep -Force }
+    return "Classic (war2.ru) sign-in: switched $word."
 }
 
 # ---------------------------------------------------------------- Battle.net accounts
@@ -487,6 +770,44 @@ function Show-State {
         if (($active -eq 'stock' -and $on) -or ($active -eq 'copy' -and -not $on)) { $line += '   (meant to be off in Main and on in the test copy: the next switch puts it right)' }
         Write-Host $line
     }
+    $ai = Get-PluginOn $Root $AiPlugin
+    if ($null -ne $ai) {
+        $word = 'off'
+        if ($ai) { $word = 'on' }
+        $line = "  Smarter AI plugin: $word"
+        if ($active -eq 'copy' -and $ai) { $line += '   (meant to be off in the test copy: the next switch puts it right)' }
+        Write-Host $line
+        $aiVer = Get-FolderVersion (Join-Path $Root "plugins\$AiPlugin")
+        $aiRel = Get-IndexLatest $Root $AiPlugin
+        $line = "  Smarter AI version: $aiVer   (newest release in the plugin index: $aiRel)"
+        if ($active -eq 'stock' -and $aiRel -and $aiVer -ne $aiRel) { $line += '   (meant to be the release in Main: the next switch to Main puts it right)' }
+        Write-Host $line
+    }
+    $trig = Get-PluginOn $Root $TriggersPlugin
+    if ($null -ne $trig) {
+        $word = 'off'
+        if ($trig) { $word = 'on' }
+        $line = "  Triggers plugin: $word"
+        if ($active -eq 'copy' -and $trig) { $line += '   (meant to be off in the test copy: the next switch to it puts it right)' }
+        if ($active -eq 'copy' -and (Test-Path -LiteralPath $TriggersKeep)) {
+            $was = 'off'
+            if ([IO.File]::ReadAllText($TriggersKeep).Trim() -eq 'true') { $was = 'on' }
+            $line += "   (Main's, put back by a switch to Main: $was)"
+        }
+        Write-Host $line
+    }
+    $auto = Get-AutoUpdate $Root
+    if ($null -ne $auto) {
+        $word = 'off'
+        if ($auto) { $word = 'on' }
+        $line = "  Mod Loader automatic updates: $word"
+        if (($active -eq 'stock' -and -not $auto) -or ($active -eq 'copy' -and $auto)) { $line += '   (meant to be on in Main and off in the test copy: the next switch puts it right)' }
+        Write-Host $line
+    }
+    $cl = @($ClassicKeys | ForEach-Object { "$_ $(Get-HostBool $Root $_)" }) -join ', '
+    $line = "  Classic (war2.ru) sign-in settings: $cl"
+    if ($active -eq 'copy' -and @($ClassicKeys | Where-Object { (Get-HostBool $Root $_) -ne 'false' }).Count) { $line += '   (meant to be off in the test copy: the next switch puts it right)' }
+    Write-Host $line
     $picked = Read-Picks $Picks
     if ($null -eq $picked) { Write-Host '  Battle.net accounts: not picked yet.' }
     elseif ($picked.copy -and $picked.stock) { Write-Host '  Battle.net accounts: one is picked for each game.' }
@@ -757,10 +1078,40 @@ $global:W2RSwitchHandedOver = $false
         Write-Host '  If the game freezes or shows a texture error after a few maps, close it and start it again.'
     }
     try {
-        $said = Set-PluginOn $Loader $Root $PortPlugin ($To -eq 'copy')
+        $said = Set-PluginOn $Loader $Root $PortPlugin ($To -eq 'copy') -Trial:$Trial
         if ($said -like '*NOT switched*') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
     } catch {
         Write-Host "Plugin ${PortPlugin}: could not be switched: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $said = Set-AiVersion $Loader $Root $AiPlugin ($To -eq 'copy') $AiSets
+        if ($said -like '*NOT*') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
+    } catch {
+        Write-Host "Smarter AI version: could not be changed: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $said = Set-OffInCopy $Loader $Root $AiPlugin ($To -eq 'copy') $AiKeep -Trial:$Trial
+        if ($said -like '*NOT switched*') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
+    } catch {
+        Write-Host "Plugin ${AiPlugin}: could not be switched: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $said = Set-OffInCopy $Loader $Root $TriggersPlugin ($To -eq 'copy') $TriggersKeep -Trial:$Trial
+        if ($said -like '*NOT switched*') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
+    } catch {
+        Write-Host "Plugin ${TriggersPlugin}: could not be switched: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $said = Set-AutoUpdate $Root ($To -ne 'copy') -Trial:$Trial
+        if ($said -like '*NOT switched*') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
+    } catch {
+        Write-Host "Mod Loader automatic updates: could not be switched: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+    try {
+        $said = Set-ClassicSignIn $Root ($To -eq 'copy') $ClassicKeep -Trial:$Trial
+        if ($said -like '*NOT *') { Write-Host $said -ForegroundColor Yellow } else { Write-Host $said }
+    } catch {
+        Write-Host "Classic (war2.ru) sign-in: could not be switched: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 
     $picked = Read-Picks $Picks
@@ -797,7 +1148,8 @@ while ($true) {
     Write-Host ''
     Write-Host '---------------------------------------------------------------- again'
     $again = @{ To = 'other'; Install = $Install; Copy = $Copy; Link = $Link; Root = $Root; BnetConfig = $BnetConfig
-        BnetApp = $BnetApp; AgentDb = $AgentDb; Picks = $Picks; Loader = $Loader; FromCmd = $FromCmd; Trial = $Trial }
+        BnetApp = $BnetApp; AgentDb = $AgentDb; Picks = $Picks; Loader = $Loader; FromCmd = $FromCmd; Trial = $Trial
+        ClassicKeep = $ClassicKeep; AiKeep = $AiKeep; TriggersKeep = $TriggersKeep; AiSets = $AiSets }
     & $PSCommandPath @again
     # That run closes the window itself on "y". It comes back here if it stopped before its own
     # question (a "n" to the switch, or nothing to switch), or if its work moved to a new window.
