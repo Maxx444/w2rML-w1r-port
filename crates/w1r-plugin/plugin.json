@@ -2,13 +2,13 @@
   "schema": 1,
   "id": "w1r-port",
   "name": "Warcraft I Port",
-  "version": "0.4.1",
+  "version": "0.12.0",
   "author": "Maxx444",
-  "description": "For maps made by the Warcraft I port. In single player it draws units, buildings and terrain with Warcraft I's pictures, HD and classic, built on this computer (w1r-port unit-sheets). No rule is changed. It also logs the map played.",
+  "description": "For maps made by the Warcraft I port. In single player, matches are won and lost by Warcraft I's goals, and units, buildings and terrain have Warcraft I's pictures, built on this computer (w1r-port unit-sheets). It also logs the map played.",
   "entry": "w1r_port_plugin.dll",
   "abi": 1,
-  "game_builds": ["1.0.2.2818"],
+  "game_builds": ["1.0.2.2818", "1.0.2.3110", "1.0.2.3117"],
   "capabilities": ["game.read", "hooks.raw"],
-  "affects_simulation": false,
+  "affects_simulation": true,
   "dependencies": []
 }

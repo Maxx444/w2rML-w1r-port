@@ -60,16 +60,24 @@ use w2r_abi::*;
 type OpenFn = unsafe extern "system" fn(*mut c_void, *const c_char, u32, *mut *mut c_void) -> u32;
 type TextureFn = unsafe extern "C" fn(*const c_char, *mut usize) -> *mut c_void;
 type MapInitFn = unsafe extern "C" fn(i32) -> i32;
-type PictureFn = unsafe extern "C" fn(*const c_char, *mut i32, *mut i32, *mut i32, i32) -> *mut u8;
-type FreeFn = unsafe extern "C" fn(*mut c_void);
+pub type PictureFn = unsafe extern "C" fn(*const c_char, *mut i32, *mut i32, *mut i32, i32) -> *mut u8;
+pub type FreeFn = unsafe extern "C" fn(*mut c_void);
 
 const OPEN: &str = "SFileOpen";
 const TEXTURE: &str = "TextureFileRead";
 const MAP_INIT: &str = "GameMapInit";
 const MAP_PATH: &str = "SelectedMapPath";
 const PICTURE: &str = "StbiLoad";
-/// Where `StbiLoad` is in the game's program of build 1.0.2.2818, counted from its beginning.
-const STBI_LOAD_AT: usize = 0x0010_7D70;
+/// Where `StbiLoad` is in the game's program, counted from its beginning, in each build whose
+/// routine was checked to have the shape the hook is written for (the same bytes in both, the
+/// places it calls apart; compared file against file on 2026-12-10 for 3110 and on 2026-12-16 for
+/// 3117, which has it where 3110 has).
+const STBI_LOAD_AT: [(&str, usize); 2] = [("1.0.2.2818", 0x0010_7D70), ("1.0.2.3110 or 1.0.2.3117", 0x0010_81C0)];
+
+/// The build whose `StbiLoad` is at that place; nothing for a place no checked build has it at.
+pub fn build_with_picture_load_at(at: usize) -> Option<&'static str> {
+    STBI_LOAD_AT.iter().find(|(_, known)| *known == at).map(|(build, _)| *build)
+}
 
 static RECORD: Mutex<Option<Record>> = Mutex::new(None);
 static HOOKS: Mutex<Vec<(&str, W2rHandle)>> = Mutex::new(Vec::new());
@@ -100,7 +108,7 @@ unsafe extern "system" {
 }
 
 /// Where the game's program begins in memory; 0 where that cannot be told.
-fn game_begins() -> usize {
+pub(crate) fn game_begins() -> usize {
     #[cfg(windows)]
     {
         unsafe { GetModuleHandleW(core::ptr::null()) as usize }
@@ -320,7 +328,9 @@ unsafe extern "C" fn map_init_hook(saved_game: i32) -> i32 {
         }
     });
     let next = unsafe { core::mem::transmute::<*mut c_void, MapInitFn>(next) };
+    crate::loadscreen::loading(true);
     let answered = unsafe { next(saved_game) };
+    crate::loadscreen::loading(false);
     quietly(|| {
         if !watching() {
             return;
@@ -348,15 +358,15 @@ fn real_name(path: *const c_char) -> Option<std::ffi::CString> {
 /// for that (the failed loading of 2026-12-06). Asked for and freed, it is gone. Where nothing
 /// was got ready this loads the picture for nothing, which costs time and no room. A game
 /// started through a link is asked under both of its folder's names (since 0.4.1), so there
-/// one of the two is always loaded for nothing.
+/// one of the two is always loaded for nothing. Answers whether a picture was loaded and freed.
 ///
 /// # Safety
 ///
 /// `next` is the game's routine and `path` a path of the game's, as in the hook.
-unsafe fn give_back(next: PictureFn, path: *const c_char, wanted: i32) {
+unsafe fn give_back(next: PictureFn, path: *const c_char, wanted: i32) -> bool {
     let free = FREE_AT.load(Ordering::Acquire);
     if free == 0 {
-        return;
+        return false;
     }
     let (mut wide, mut high, mut channels) = (0i32, 0i32, 0i32);
     let own = unsafe { next(path, &mut wide, &mut high, &mut channels, wanted) };
@@ -364,8 +374,37 @@ unsafe fn give_back(next: PictureFn, path: *const c_char, wanted: i32) {
         // the game's own routine for freeing, the one it frees its pictures with
         let free = unsafe { core::mem::transmute::<usize, FreeFn>(free) };
         unsafe { free(own.cast()) };
-        crate::swap::gave_back();
     }
+    !own.is_null()
+}
+
+/// Warcraft I's loading picture, where that is what the game asks for and is to get.
+fn load_screen(path: *const c_char, wanted: i32) -> Option<std::ffi::CString> {
+    if wanted != 4 || !crate::swap::active() || !can_free() {
+        return None;
+    }
+    quietly(|| crate::loadscreen::wanted(&unsafe { c_bytes(path) })).flatten()
+}
+
+/// Loads it (`loadscreen::take`) and answers as the game's routine does; null where nothing could
+/// be loaded, and then the hook goes on as if this had not been tried.
+///
+/// # Safety
+///
+/// As `give_back`; the three places are the game's, or null.
+unsafe fn load_screen_in(next: PictureFn, asked: *const c_char, w1: &std::ffi::CStr, wide: *mut i32, high: *mut i32, channels: *mut i32) -> *mut u8 {
+    // the game's own routine for freeing (`can_free` was asked first)
+    let free = unsafe { core::mem::transmute::<usize, FreeFn>(FREE_AT.load(Ordering::Acquire)) };
+    let (it, line) = unsafe { crate::loadscreen::take(next, free, asked, w1) };
+    quietly(|| crate::journal::note(crate::journal::Area::Match, line));
+    if !it.pixels.is_null() {
+        for (place, value) in [(wide, it.wide), (high, it.high), (channels, it.channels)] {
+            if !place.is_null() {
+                unsafe { *place = value };
+            }
+        }
+    }
+    it.pixels
 }
 
 unsafe extern "C" fn picture_hook(path: *const c_char, wide: *mut i32, high: *mut i32, channels: *mut i32, wanted: i32) -> *mut u8 {
@@ -380,15 +419,28 @@ unsafe extern "C" fn picture_hook(path: *const c_char, wide: *mut i32, high: *mu
     let real = real_name(path);
     let asked = real.as_ref().map_or(path, |real| real.as_ptr());
     let mut pixels = core::ptr::null_mut();
-    if let Some(ours) = ours(path, true) {
-        unsafe { give_back(next, asked, wanted) };
-        if real.is_some() {
-            // since 0.4.1: and under the name the game asked by. The loader knows a sheet it
-            // got ready by the name it was last asked for by, which may be either
-            unsafe { give_back(next, path, wanted) };
+    if let Some(w1) = load_screen(path, wanted) {
+        // since 0.10.0: the loading picture, Warcraft I's or what would be shown without us
+        pixels = unsafe { load_screen_in(next, asked, &w1, wide, high, channels) };
+    } else if let Some(ours) = ours(path, true) {
+        if unsafe { give_back(next, asked, wanted) } {
+            crate::swap::gave_back();
+        }
+        // since 0.4.1: and under the name the game asked by. The loader knows a sheet it
+        // got ready by the name it was last asked for by, which may be either
+        if real.is_some() && unsafe { give_back(next, path, wanted) } {
+            crate::swap::gave_back();
         }
         pixels = unsafe { next(ours.path(), wide, high, channels, wanted) };
         handed(place, ours, !pixels.is_null());
+    } else if real.is_some() && quietly(|| crate::swap::got_ready_early(&unsafe { c_bytes(path) })).unwrap_or(false) {
+        // since 0.4.3: the game's own sheet is wanted, and it is asked for by the real name
+        // below. Where the loader got it ready under the link's name, that copy is freed first,
+        // so that it does not stay in memory unasked for. Before the loading and not after it,
+        // so that the copy to be freed and the one to be used are not held together
+        if unsafe { give_back(next, path, wanted) } {
+            crate::swap::freed_spare();
+        }
     }
     if pixels.is_null() {
         pixels = unsafe { next(asked, wide, high, channels, wanted) };
@@ -421,7 +473,7 @@ fn why(status: W2rStatus) -> &'static str {
     }
 }
 
-fn hook(h: &W2rHost, name: &str, detour: *mut c_void, next: &AtomicPtr<c_void>) -> Result<W2rHandle, &'static str> {
+pub(crate) fn hook(h: &W2rHost, name: &str, detour: *mut c_void, next: &AtomicPtr<c_void>) -> Result<W2rHandle, &'static str> {
     let text = W2rStr { ptr: name.as_ptr().cast(), len: name.len() as u32 };
     let mut symbol: W2rHandle = 0;
     match unsafe { (h.symbol_lookup)(h.token, text, &mut symbol) } {
@@ -537,16 +589,17 @@ pub fn hooks_in(h: &W2rHost) -> Vec<Result<String, String>> {
         }
     }
     // the picture load only where it is known to be the routine whose shape was checked
-    match place_of(h, PICTURE) {
-        Ok(STBI_LOAD_AT) => match hook(h, PICTURE, picture_hook as PictureFn as *mut c_void, &NEXT_PICTURE) {
+    match place_of(h, PICTURE).map(|at| (at, build_with_picture_load_at(at))) {
+        Ok((at, Some(build))) => match hook(h, PICTURE, picture_hook as PictureFn as *mut c_void, &NEXT_PICTURE) {
             Ok(handle) => {
                 made.push((PICTURE, handle));
-                lines.push(Ok(format!("hooks: {PICTURE} hooked, {STBI_LOAD_AT:#X} into the game's program")));
+                lines.push(Ok(format!("hooks: {PICTURE} hooked, {at:#X} into the game's program (game build {build})")));
             }
             Err(reason) => lines.push(Err(format!("hooks: could not hook {PICTURE}: {reason}"))),
         },
-        Ok(at) => lines.push(Err(format!(
-            "hooks: {PICTURE} left alone: the loader puts it {at:#X} into the game's program, and this version knows it at {STBI_LOAD_AT:#X}"
+        Ok((at, None)) => lines.push(Err(format!(
+            "hooks: {PICTURE} left alone: the loader puts it {at:#X} into the game's program, and this version knows it at {}",
+            STBI_LOAD_AT.iter().map(|(build, known)| format!("{known:#X} (game build {build})")).collect::<Vec<_>>().join(" and ")
         ))),
         Err(reason) => lines.push(Err(format!("hooks: {PICTURE} left alone: {reason}"))),
     }

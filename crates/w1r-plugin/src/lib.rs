@@ -60,10 +60,30 @@
 //! (`reads.rs`), and a built sheet the game then did not take left its description behind
 //! (`swap.rs`, `Turns`). Both are answered, and the report of a match's handing over now
 //! begins with its counts, which a long line used to lose.
+//!
+//! 0.4.2 is for the game's build 1.0.2.3110 (2026-12-09): the loading of a picture is at
+//! another place in that program, and `plugin.json` names both builds. Nothing else changed.
+//!
+//! 0.4.3 is for the memory that filled on Warcraft II's own maps in a game started through a
+//! link (2026-12-12): there too a big sheet is now taken under both of the folder's names.
+//!
+//! 0.5.0 can write down how the game decides that a match is over (`mission_log.rs`), behind a
+//! switch on the plugin's card that is off. It changes nothing. 0.5.1 adds the check of the map's
+//! goal that the game has chosen, which is what ends a match in single player.
+//!
+//! **0.6.0 is the first that changes a rule** (`goals.rs`): on the port's maps in single player a
+//! match is won and lost by Warcraft I's rules, where the map's data file (`.w1r`) is beside it.
 
+pub mod briefing;
+pub mod campaign;
+pub mod goals;
 pub mod journal;
+pub mod loadscreen;
 pub mod logic;
 pub mod memory;
+pub mod menu;
+pub mod mission_log;
+pub mod objectives;
 pub mod reads;
 pub mod record;
 pub mod swap;
@@ -93,10 +113,14 @@ const WATCH_READS: &str = "watch_reads";
 /// The debug log's switch. It is stored like the others but not declared, so it is on the
 /// plugin's card in the plugin manager only and never on the game's options screen.
 const DEBUG_LOG: &str = "debug_log";
+/// The switch of `mission_log`, on the plugin's card only, as the debug log's is.
+const LOG_MATCH_END: &str = "log_match_end";
 
 /// The rows on the plugin's card. The loader takes 128 bytes a text at most.
 const DEBUG_BOX: &str = "Debug Log";
 const DEBUG_HINT: &str = "Writes what the plugin sees into w2r\\logs\\w1r-port";
+const MATCH_END_BOX: &str = "Log Match End (research)";
+const MATCH_END_HINT: &str = "Counts how the game checks who has won, on the port's maps. Needs Debug Log on. Changes nothing.";
 const CLEAN_BUTTON: &str = "Clean up match logs";
 const CLEAN_NO: &str = "No, keep them";
 const CLEAN_YES: &str = "Yes, delete them";
@@ -107,6 +131,30 @@ const CLEAN_KEPT: &str = "Nothing was deleted.";
 /// put the question must never answer it.
 const CLEAN_ASKS_FOR: Duration = Duration::from_secs(30);
 const CLEAN_ANSWER_AFTER: Duration = Duration::from_millis(600);
+
+/// The campaigns' rows on the card.
+const RESET_BUTTON: &str = "Reset campaign progress";
+const RESET_QUESTION: &str = "Start both campaigns over? Every mission counts as not won again.";
+const RESET_NO: &str = "No, keep my progress";
+const RESET_YES: &str = "Yes, reset it";
+const RESET_NONE: &str = "No mission has been won or lost yet.";
+const RESET_KEPT: &str = "The progress was kept.";
+const RESET_DONE: &str = "Both campaigns start over.";
+
+enum Reset {
+    Idle,
+    Asking(Instant),
+    Said(String),
+}
+
+static RESET: Mutex<Reset> = Mutex::new(Reset::Idle);
+/// Which side's missions are open on the card.
+static CAMPAIGN_OPEN: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+
+/// What the card says when the progress cannot be read or reset, cut to what a row takes.
+fn campaign_trouble(why: &str) -> String {
+    format!("Campaign progress: {why}").chars().filter(char::is_ascii).take(128).collect()
+}
 
 /// Where the clean-up of match logs on the plugin's card stands.
 enum CleanUp {
@@ -401,13 +449,20 @@ fn hall_placed(h: &W2rHost) -> Hall {
 
 /// Called by the loader for every frame of a match. Nothing is drawn: the first frame after a
 /// match starts is only the second moment at which the hall is looked at.
-unsafe extern "C" fn on_frame(_overlay: *const W2rOverlay) {
+unsafe extern "C" fn on_frame(overlay: *const W2rOverlay) {
     if FIRST_FRAME_DUE.swap(false, Ordering::AcqRel) {
         if let Some(h) = host() {
             match_note(Area::Match, &logic::hall_line("the first frame", hall_full(h), &hall_placed(h)));
             reads::mark("the first frame of the match is drawn");
             write_reads(h);
         }
+    }
+    if let Some(h) = host() {
+        mission_log::frame(h);
+        count_mission(h);
+    }
+    if let Some(overlay) = unsafe { overlay.as_ref() } {
+        briefing::draw(overlay);
     }
 }
 
@@ -622,6 +677,9 @@ fn set_hooks(h: &W2rHost) {
         units = swap::set(Err("the loader does not give the game's routine that frees a picture (CrtFree)".to_string()), enabled, networked_at);
         log(h, W2R_LOG_WARN, &units);
     }
+    if swap::wanted() {
+        note(Area::Plugin, &loadscreen::look());
+    }
     let spelling = link_spelling();
     if let Some(spelling) = &spelling {
         note(Area::Plugin, &spelling.line());
@@ -656,6 +714,44 @@ fn set_hooks(h: &W2rHost) {
     }
 }
 
+/// Counts the match for the campaign once the plugin has judged it. Not done in the check itself,
+/// which the game calls in the middle of its own work: a file is written here.
+fn count_mission(h: &W2rHost) {
+    match goals::outcome().and_then(campaign::judged) {
+        Some(Ok(line)) => {
+            note(Area::Match, &line);
+            match_note(Area::Match, &line);
+        }
+        Some(Err(why)) => log(h, W2R_LOG_WARN, &format!("campaign: {why}; this match is not kept")),
+        None => {}
+    }
+}
+
+/// Warcraft I's goals and the Objectives box that tells them, as the switch "Warcraft I Rules" says.
+fn set_goals(h: &W2rHost) {
+    let wanted = setting(h, ENABLED, true);
+    match objectives::set(h, wanted) {
+        Some(Ok(line)) => note(Area::Plugin, &line),
+        Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
+        None => {}
+    }
+    goals::set(wanted);
+    match menu::set(h, wanted) {
+        Some(Ok(line)) => note(Area::Plugin, &line),
+        Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
+        None => {}
+    }
+}
+
+/// Puts the hook of `mission_log` in or takes it out, as its switch and the debug log's say.
+fn set_mission_log(h: &W2rHost) {
+    match mission_log::set(h, setting(h, LOG_MATCH_END, false) && journal::on()) {
+        Some(Ok(line)) => note(Area::Plugin, &line),
+        Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
+        None => {}
+    }
+}
+
 unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
     HOST.store(host.cast_mut(), Ordering::Release);
     let Some(h) = (unsafe { host.as_ref() }) else { return W2R_E_STATE };
@@ -667,7 +763,7 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
         ENABLED,
         true,
         "Warcraft I Rules",
-        "On maps made by the Warcraft I port, in single player: draw the units and the terrain with Warcraft I's pictures where they have been built (w1r-port unit-sheets). No rule is changed yet. Uses hooks.",
+        "On maps made by the Warcraft I port, in single player: win and lose by Warcraft I's goals (needs the .w1r file beside the map), and draw units and terrain with Warcraft I's pictures where they have been built. Uses hooks.",
     );
     declare(
         h,
@@ -698,7 +794,7 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
     }
     // the one line of the plugin's in the loader's log: that it is there, and where its own log
     // is. With the debug log switched off there is no such line.
-    let loaded = format!("Warcraft I Port {} loaded: on its own maps in single player it hands the game built pictures of units and terrain; it changes no rule", env!("CARGO_PKG_VERSION"));
+    let loaded = format!("Warcraft I Port {} loaded: on its own maps in single player it hands the game built pictures of units and terrain, and ends a match by Warcraft I's goals where the map's data file is there", env!("CARGO_PKG_VERSION"));
     match own_log {
         Ok(Some(file)) => log(h, W2R_LOG_INFO, &format!("{loaded}; its debug log is logs\\w1r-port\\{file}")),
         Ok(None) => {}
@@ -706,6 +802,9 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
     }
     // last, so that a game start with the hooks in has everything else in place first
     set_hooks(h);
+    set_mission_log(h);
+    set_goals(h);
+    note(Area::Plugin, &briefing::ask_for_keys(h));
     W2R_OK
 }
 
@@ -743,6 +842,20 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
                 note(Area::Match, &format!("match start: {memory}"));
                 match_note(Area::Match, &memory);
             }
+            count_mission(h);
+            if let Some(line) = campaign::match_begins(seen.map.as_deref().filter(|_| seen.would_act())) {
+                note(Area::Match, &line);
+            }
+            if let Some(line) = goals::match_begins(h, seen.would_act(), seen.map.as_deref()) {
+                note(Area::Match, &format!("goals: {line}"));
+            }
+            let mission = seen.map.as_deref().filter(|_| seen.would_act()).and_then(campaign::Mission::of_map);
+            // not for a saved game, which the plugin does not judge: its briefing is long read; nor
+            // where it was read in the menu just now
+            if let Some(line) = briefing::match_begins(h, mission, !menu::started_here(mission) && goals::judges()) {
+                note(Area::Match, &line);
+            }
+            mission_log::match_begins(h, seen.w1_map() && seen.networked == Some(false));
             FIRST_FRAME_DUE.store(true, Ordering::Release);
             // the debug log's switch is over the probe's: while it is off nothing is written down
             if setting(h, PROBE, true) && journal::on() {
@@ -752,13 +865,27 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
             write_reads(h);
         }
         W2R_EVT_MATCH_END => {
-            match_note(Area::Match, "match end: nothing to undo (the next map that loads is decided afresh)");
+            count_mission(h);
+            mission_log::match_ends(h);
+            goals::match_ends();
+            briefing::match_ends();
+            match_note(Area::Match, "match end (the next map that loads is decided afresh)");
             journal::match_end();
             note(Area::Match, &if journal::on() { format!("match end; {}", memory::now()) } else { "match end".to_string() });
             reads::mark("match end");
             write_reads(h);
         }
-        W2R_EVT_SETTINGS_CHANGED => set_hooks(h),
+        W2R_EVT_HOTKEY => {
+            let keys = unsafe { e.payload.cast::<W2rEvtHotkey>().as_ref() };
+            if keys.is_some_and(|keys| keys.id == briefing::HOTKEY) {
+                briefing::turn(h);
+            }
+        }
+        W2R_EVT_SETTINGS_CHANGED => {
+            set_hooks(h);
+            set_mission_log(h);
+            set_goals(h);
+        }
         W2R_EVT_SHUTDOWN => {
             reads::mark("the game is closing");
             write_reads(h);
@@ -801,7 +928,93 @@ unsafe extern "C" fn on_ui(ui: *const W2rUi) {
         }
     }
     unsafe { (ui.label)(ui.ctx, s(DEBUG_HINT)) };
+    let mut value = i32::from(setting(h, LOG_MATCH_END, false));
+    if unsafe { (ui.checkbox)(ui.ctx, s(MATCH_END_BOX), &mut value) } == 1 && unsafe { (h.settings_set_i64)(h.token, s(LOG_MATCH_END), i64::from(value != 0)) } != W2R_OK {
+        log(h, W2R_LOG_WARN, "the switch for logging the match's end could not be stored");
+    }
+    unsafe { (ui.label)(ui.ctx, s(MATCH_END_HINT)) };
+    // after both switches: this one needs the debug log's
+    set_mission_log(h);
+    campaign_rows(h, ui);
     clean_up_rows(ui);
+}
+
+/// The briefing that is open on the card, in rows.
+static CARD_BRIEFING: Mutex<Option<(campaign::Mission, Vec<String>)>> = Mutex::new(None);
+
+/// The button that opens the next mission's briefing on the card, and the briefing.
+fn next_briefing(h: &W2rHost, ui: &W2rUi, next: campaign::Mission) {
+    let mut held = CARD_BRIEFING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let open = held.as_ref().is_some_and(|(of, _)| *of == next);
+    if unsafe { (ui.button)(ui.ctx, s(&format!("Briefing of {} ({})", next.name(), if open { "hide" } else { "show" }))) } == 1 {
+        *held = (!open).then(|| {
+            let rows = match briefing::of(h, next) {
+                Ok(briefing) => briefing::card_rows(&briefing),
+                Err(why) => vec![why.to_string()],
+            };
+            (next, rows)
+        });
+    }
+    if let Some((_, rows)) = held.as_ref().filter(|(of, _)| *of == next) {
+        rows.iter().for_each(|row| unsafe { (ui.label)(ui.ctx, s(row)) });
+    }
+}
+
+/// The campaigns on the plugin's card: a button for each side that opens its missions, and the
+/// reset, which asks first in the same way as the clean-up below.
+fn campaign_rows(h: &W2rHost, ui: &W2rUi) {
+    let label = |text: &str| unsafe { (ui.label)(ui.ctx, s(text)) };
+    let pressed = |text: &str| unsafe { (ui.button)(ui.ctx, s(text)) } == 1;
+    let progress = match campaign::progress() {
+        Ok(progress) => progress,
+        Err(why) => return label(&campaign_trouble(&why)),
+    };
+    for (side, open) in campaign::SIDES.into_iter().zip(&CAMPAIGN_OPEN) {
+        let shown = open.load(Ordering::Relaxed);
+        if pressed(&progress.side_line(side, shown)) {
+            open.store(!shown, Ordering::Relaxed);
+        }
+        if shown {
+            progress.tree(side).iter().for_each(|line| label(line));
+            if let Some(next) = progress.next(side) {
+                next_briefing(h, ui, next);
+            }
+        }
+    }
+    let mut state = RESET.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if matches!(&*state, Reset::Asking(since) if since.elapsed() > CLEAN_ASKS_FOR) {
+        *state = Reset::Idle;
+    }
+    let next = match &*state {
+        Reset::Asking(since) => {
+            label(RESET_QUESTION);
+            let (no, yes) = (pressed(RESET_NO), pressed(RESET_YES));
+            if since.elapsed() < CLEAN_ANSWER_AFTER {
+                None
+            } else if no {
+                Some(Reset::Said(RESET_KEPT.to_string()))
+            } else if yes {
+                Some(Reset::Said(match campaign::reset() {
+                    Ok(()) => {
+                        note(Area::Plugin, "campaign: the progress was reset from the plugin's card");
+                        RESET_DONE.to_string()
+                    }
+                    Err(why) => campaign_trouble(&why),
+                }))
+            } else {
+                None
+            }
+        }
+        other => {
+            if let Reset::Said(text) = other {
+                label(text);
+            }
+            pressed(RESET_BUTTON).then(|| if progress.is_empty() { Reset::Said(RESET_NONE.to_string()) } else { Reset::Asking(Instant::now()) })
+        }
+    };
+    if let Some(next) = next {
+        *state = next;
+    }
 }
 
 /// The clean-up of match logs on the plugin's card. The button only counts what is there and
@@ -850,8 +1063,13 @@ fn clean_up_rows(ui: &W2rUi) {
 
 unsafe extern "C" fn on_unload() {
     if let Some(h) = host() {
+        menu::ends(h);
         reads::watch(false);
         reads::hooks_out(h);
+        let _ = mission_log::set(h, false);
+        count_mission(h);
+        goals::match_ends();
+        let _ = objectives::set(h, false);
         if h.struct_size >= W2R_HOST_OVERLAY_DRAW_SIZE {
             unsafe { (h.overlay_draw_register)(h.token, None) };
         }
@@ -891,10 +1109,17 @@ mod tests {
         assert_eq!(manifest.version_text, env!("CARGO_PKG_VERSION"));
         assert_eq!(manifest.id, "w1r-port");
         assert_eq!(manifest.entry, "w1r_port_plugin.dll");
-        assert!(manifest.supports_build(Build::parse("1.0.2.2818").expect("a build number")));
-        // hooks need both permissions; a version that only looks never claims to change the match
+        // every build the picture load is known in, and no other
+        for build in ["1.0.2.2818", "1.0.2.3110", "1.0.2.3117"] {
+            assert!(manifest.supports_build(Build::parse(build).expect("a build number")), "{build}");
+        }
+        assert_eq!(crate::reads::build_with_picture_load_at(0x0010_7D70), Some("1.0.2.2818"));
+        assert_eq!(crate::reads::build_with_picture_load_at(0x0010_81C0), Some("1.0.2.3110 or 1.0.2.3117"));
+        assert_eq!(crate::reads::build_with_picture_load_at(0x0010_8000), None);
+        assert!(!manifest.supports_build(Build::parse("1.0.2.9999").expect("a build number")));
+        // hooks need both permissions; a version that ends matches says that it changes them
         assert_eq!(manifest.capabilities, ["game.read", "hooks.raw"]);
-        assert!(!manifest.affects_simulation);
+        assert!(manifest.affects_simulation);
     }
 
     #[test]
@@ -911,6 +1136,7 @@ mod tests {
         assert_eq!(seen, 3, "every switch is checked");
         // the debug log's switch is on the plugin's card only: it is never declared
         assert!(!source.contains("        DEBUG_LOG,\n"), "the debug log's switch must not be on the options screen");
+        assert!(!source.contains("        LOG_MATCH_END,\n"), "nor the match end's");
     }
 
     #[test]
@@ -919,11 +1145,21 @@ mod tests {
         let texts = [
             super::DEBUG_BOX.to_string(),
             super::DEBUG_HINT.to_string(),
+            super::MATCH_END_BOX.to_string(),
+            super::MATCH_END_HINT.to_string(),
             super::CLEAN_BUTTON.to_string(),
             super::CLEAN_NO.to_string(),
             super::CLEAN_YES.to_string(),
             super::CLEAN_NONE.to_string(),
             super::CLEAN_KEPT.to_string(),
+            super::RESET_BUTTON.to_string(),
+            super::RESET_QUESTION.to_string(),
+            super::RESET_NO.to_string(),
+            super::RESET_YES.to_string(),
+            super::RESET_NONE.to_string(),
+            super::RESET_KEPT.to_string(),
+            super::RESET_DONE.to_string(),
+            super::campaign_trouble(&"x".repeat(300)),
             super::clean_question(usize::MAX, u64::MAX),
             super::clean_answer(usize::MAX, usize::MAX),
         ];

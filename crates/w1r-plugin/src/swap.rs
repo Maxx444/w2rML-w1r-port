@@ -105,7 +105,7 @@ impl MapKind {
                     None => Err("the map file ends in its tileset section"),
                 };
             }
-            at = at.checked_add(8 + length).ok_or("the map file's sections do not add up")?;
+            at = length.checked_add(8).and_then(|whole| at.checked_add(whole)).ok_or("the map file's sections do not add up")?;
         }
         Err("the map file has no tileset section near its start")
     }
@@ -163,6 +163,19 @@ pub struct Spelling {
     asked: String,
     /// As it is really called, with no slash at its end.
     real: Vec<u8>,
+}
+
+/// The sheets the loader gets ready ahead of a loading: it starts two pictures early (its log:
+/// "starting 2 slow images early"), and at the top of its list of slow ones are the two big
+/// sheets of units, about 245 MB each (seen on 2026-12-12).
+const GOT_READY_EARLY: [&str; 2] = ["art/hd/unit/units_orc_common_sprites.png", "art/hd/unit/units_human_common_sprites.png"];
+
+/// Whether the loader may have got this picture of the game's ready ahead of time. Only these
+/// are worth asking for under both names of a linked folder: each asking too many loads a
+/// picture for nothing.
+pub fn got_ready_early(asked: &[u8]) -> bool {
+    let asked = normal(asked);
+    GOT_READY_EARLY.iter().any(|sheet| asked.strip_suffix(sheet).is_some_and(|folder| folder.is_empty() || folder.ends_with('/')))
 }
 
 impl Spelling {
@@ -582,6 +595,9 @@ static HANDED: AtomicU32 = AtomicU32::new(0);
 static REFUSED: AtomicU32 = AtomicU32::new(0);
 /// How many of the game's own pictures were taken and freed before a built one was loaded.
 static GIVEN_BACK: AtomicU32 = AtomicU32::new(0);
+/// How many of the game's own big sheets were taken under the link's name and freed, where the
+/// game's own were wanted (since 0.4.3).
+static SPARES: AtomicU32 = AtomicU32::new(0);
 /// How many files were left as the game's own because the game had not taken a picture of
 /// their lot (since 0.4.1).
 static KEPT: AtomicU32 = AtomicU32::new(0);
@@ -593,6 +609,7 @@ fn afresh() {
     HANDED.store(0, Ordering::Release);
     REFUSED.store(0, Ordering::Release);
     GIVEN_BACK.store(0, Ordering::Release);
+    SPARES.store(0, Ordering::Release);
     KEPT.store(0, Ordering::Release);
     *lock(&TURNS) = Turns::default();
     // nothing is being loaded any more that a file could be waiting for
@@ -805,6 +822,20 @@ pub fn gave_back() {
     GIVEN_BACK.fetch_add(1, Ordering::AcqRel);
 }
 
+/// Counts one of the game's own big sheets that was taken under the link's name and freed,
+/// before the same sheet was loaded under the folder's real name (`picture_hook` in reads.rs).
+pub fn freed_spare() {
+    SPARES.fetch_add(1, Ordering::AcqRel);
+}
+
+/// For the log, where spare sheets were freed; it goes before the rest of the line.
+pub fn spares_line(spares: u32) -> String {
+    if spares == 0 {
+        return String::new();
+    }
+    format!("{spares} of the game's own big sheets were also taken under the link's name and freed, so that no copy got ready early stays in memory; ")
+}
+
 /// How the handing over went. It goes before the line that says what was decided, since a log
 /// line is cut off past a length. `spoiled`: the lots of which the game did not take a file.
 pub fn outcome(handed: u32, refused: u32, kept: u32, given_back: u32, spoiled: &[String]) -> String {
@@ -834,6 +865,7 @@ pub fn report() -> Option<String> {
         Some(terrain) => format!("{line}; {terrain}"),
         None => line,
     };
+    let line = format!("{}{line}", spares_line(SPARES.load(Ordering::Acquire)));
     if !any() {
         return Some(line);
     }
@@ -1019,6 +1051,27 @@ mod tests {
         assert_eq!(spelling.of(br"C:\Users\someone\W2R-in-use\x86"), None);
         assert_eq!(spelling.of(b"Art/hd/unit/units_orc_common_sprites.json"), None);
         assert!(spelling.line().contains("W2R-test-copy"));
+    }
+
+    #[test]
+    fn only_the_two_big_sheets_are_asked_for_under_both_names() {
+        assert!(got_ready_early(b"C:\\link\\x86\\data\\Art/hd/unit/units_orc_common_sprites.png\0left over"));
+        assert!(got_ready_early(b"c:/link/x86/data/ART\\HD\\unit\\Units_Human_Common_Sprites.PNG"));
+        assert!(got_ready_early(b"Art/hd/unit/units_orc_common_sprites.png"));
+        // every other picture would be loaded a second time for nothing
+        for other in ["units_orc_common_masks.png", "units_orc_common_sprites.json", "units_common_xswamp_sprites.png", "units_human_swamp_sprites.png"] {
+            assert!(!got_ready_early(format!("C:/link/x86/data/Art/hd/unit/{other}").as_bytes()), "{other}");
+        }
+        // a folder that only ends alike, and the port's own built sheet
+        assert!(!got_ready_early(b"C:/link/smart/hd/unit/units_orc_common_sprites.png"));
+        assert!(!got_ready_early(b"C:/Saved Games/w2r/plugins/w1r-port/data/units/units_orc_common_sprites.png"));
+        assert!(!got_ready_early(b""));
+    }
+
+    #[test]
+    fn the_log_tells_of_spare_sheets_only_where_some_were_freed() {
+        assert_eq!(spares_line(0), "");
+        assert!(spares_line(2).starts_with("2 of the game's own big sheets"));
     }
 
     #[test]
@@ -1211,6 +1264,8 @@ mod tests {
         assert!(MapKind::of_map(&whole[..era_at + 5]).is_err());
         assert!(MapKind::of_map(b"").is_err());
         assert!(MapKind::of_map(&[0xFF; 64]).is_err());
+        // a length that comes round to nothing in the 32-bit game must not be read for ever
+        assert!(MapKind::of_map(&[b"VER ".as_slice(), &0xFFFF_FFF8_u32.to_le_bytes(), &[0; 64]].concat()).is_err());
         for kind in [MapKind::Outdoor, MapKind::Dungeon] {
             assert_eq!(MapKind::named(kind.name()), Some(kind));
         }

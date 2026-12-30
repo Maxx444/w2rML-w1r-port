@@ -57,7 +57,7 @@ impl Seen {
             None => "single player or not: not readable",
         };
         format!(
-            "match start: map {map}, {}; {players}; switch {}; rules: would act: {} (no rule is changed yet)",
+            "match start: map {map}, {}; {players}; switch {}; may act: {}",
             if self.w1_map() { "a Warcraft I map" } else { "not a Warcraft I map" },
             if self.enabled { "on" } else { "off" },
             if self.would_act() { "yes" } else { "no" },
@@ -167,8 +167,10 @@ fn text_row(chunk: &[u8]) -> String {
 /// workers with a load. Traced in the game's program on 2026-12-05 (`docs/formats.md`, "How the
 /// game keeps and picks a unit's look"); the probe is there to confirm it in a running game.
 pub const LOOKS: usize = 127;
-/// Places in the game's program, counted from where it is loaded (build 1.0.2.2818 only, which
-/// is the one build `plugin.json` names). The table of the looks' sprites, four bytes each.
+/// Places in the game's program, counted from where it is loaded: the same in builds
+/// 1.0.2.2818, 1.0.2.3110 and 1.0.2.3117, the `plugin.json` names (every place in the program that
+/// uses one of them was matched file against file on 2026-12-10 and again on 2026-12-16, and
+/// the data part did not move). The table of the looks' sprites, four bytes each.
 pub const LOOK_TABLE_AT: usize = 0x0051_D3B0;
 /// Which file each look is, two bytes each: the looks that are the same on every tileset.
 pub const COMMON_LOOKS_AT: usize = 0x0051_7208;
@@ -266,9 +268,9 @@ mod tests {
     #[test]
     fn the_log_line_says_what_was_found() {
         let line = Seen { map: Some(r"Maps\0 Warcraft I port\W1 human01.pud".into()), networked: Some(false), enabled: true }.line();
-        assert!(line.contains("\"W1 human01.pud\"") && line.contains("a Warcraft I map") && line.contains("would act: yes"), "{line}");
+        assert!(line.contains("\"W1 human01.pud\"") && line.contains("a Warcraft I map") && line.contains("may act: yes"), "{line}");
         let line = Seen { map: None, networked: None, enabled: true }.line();
-        assert!(line.contains("not readable") && line.contains("would act: no"), "{line}");
+        assert!(line.contains("not readable") && line.contains("may act: no"), "{line}");
         assert!(line.len() < 512, "a log line may be 512 bytes at most");
     }
 

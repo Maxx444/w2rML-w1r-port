@@ -4,12 +4,18 @@ The Warcraft I port's own plugin for the W2R Mod Loader. It is where rules go th
 carry, and since 2026-12-02 also where the game is to be handed Warcraft I's files when one of
 the port's maps loads.
 
-**Since version 0.3.0 it changes what the game draws, and nothing else** (0.3.1 made that safe
+**Since version 0.6.0 it changes a rule**: on the port's maps in single player a match is won and
+lost by Warcraft I's goals (see "Warcraft I's goals" below).
+
+**Since version 0.3.0 it changes what the game draws** (0.3.1 made that safe
 for the game's memory, see "Memory" below; 0.4.0 added the terrain; this is 0.4.1, which mends
-what the first matches with it showed, see "Memory" too). On the port's
+what the first matches with it showed, see "Memory" too; 0.4.2 is the same for the game's
+build 1.0.2.3110, see "A new build of the game" at the end; 0.4.3 is about memory on Warcraft
+II's own maps, see "Memory"; 0.5.0 can log how a match's end is decided, see "The end of a
+match"). On the port's
 maps in single player it hands the game Warcraft I's pictures for the units that have been built
-(see "Units in single player" below) and Warcraft I's terrain (see "Terrain" below). No rule is
-changed, and no file of the game's is touched. Everything
+(see "Units in single player" below) and Warcraft I's terrain (see "Terrain" below).
+No file of the game's is touched. Everything
 else it does is looking and writing down. It asks
 for two permissions: reading the game (`game.read`) and the loader's hooks (`hooks.raw`, which
 the loader shows as dangerous because a hook runs outside its crash guard). The hooks are used
@@ -21,7 +27,7 @@ writes the place down.
 At the start of a match it:
 
 - reads which map is played and whether other machines are in the match;
-- writes one line to its debug log saying whether it would act. It would act only on a map
+- writes one line to its debug log saying whether it may act. It acts only on a map
   the port's converter made (`W1 ....pud`), in single player, with its switch on;
 - writes what a Town Hall's full hit points are in the game's table and what a hall standing on
   the map has, at that moment and again on the first frame drawn. That shows how early a plugin
@@ -114,6 +120,22 @@ belongs to the terrain's lot: with no terrain ready, classic graphics stay the g
 
 In multiplayer nothing is handed over, as for the units.
 
+### The loading picture (since 0.10.0)
+
+**Not seen in the game yet.** While one of the port's maps loads, the game shows Warcraft I's loading
+picture. The plugin reads it from the player's own Warcraft I Remastered
+(`x86\data\hd\backgrounds\LoadScreen.png`); it is not copied, and neither game's files are touched.
+It comes on the same maps as the units' pictures, under the same switch ("Warcraft I Rules").
+
+**Not where something else changes that picture already.** The plugin first takes the picture the
+game would show without it and compares its pixels with Warcraft II's own. Where they differ, because
+another plugin (Newsflash, say) or a changed file is at work, that picture stays. The debug log says
+which it was: `loading picture: ...`. A game update with a new loading picture has the same effect
+until the plugin knows the new one.
+
+The game's first loading screen, its own maps and campaigns, multiplayer and saved games keep the
+game's picture. The small moving figures on the loading screen are the game's.
+
 ### Classic graphics (since 0.3.3)
 
 The game's classic graphics (F5 in a match) draw every unit and building from one sheet for
@@ -196,9 +218,183 @@ the match begins with the counts: `handed over: N files; NOT taken by the game .
 N more of the same lots left as the game's own ...; N of the game's own pictures were taken
 first and freed ...`. Before, the counts came after the list of lots and were cut off with it.
 
+#### 0.4.3: both names on Warcraft II's own maps too
+
+In a game started through a link, memory filled on Warcraft II's own maps (2026-12-12: from 1535
+to 2772 MB over five loadings of one map). 0.4.1 asked under both names only where it handed a
+built sheet over. Where the game's own sheet was wanted it asked by the real name only, and the
+two sheets the loader starts early stood in its list by the link's name. Now, for the two big
+sheets of units only, the copy under the link's name is taken and freed first, and then the
+sheet is loaded by the real name. That costs up to one loading for nothing for each of the two.
+The plugin's report of the match says it: `2 of the game's own big sheets were also taken under
+the link's name and freed ...`. Seen in the game on 2026-12-14: nineteen loadings of one such map in
+one launch began their matches at 935 to 1297 MB, with no climb, in about 1.4 seconds each. A game
+started from its own folder is not affected.
+
+### The end of a match (since 0.5.0): looking only
+
+Warcraft I's levels have goals of their own. Before the plugin ever decides a match it has to be
+known how the game does. "Log Match End (research)" on the plugin's card in the plugin manager is
+**off** unless it is switched on, and needs Debug Log. With it on, on the port's maps in single
+player, the match's file gets:
+
+- which places in the game ask `PlayerHasAssets` (does this player have anything left?), about whom
+  and how often: after ten seconds and at the end of the match;
+- each change of the game's list of results (`PlayerMatchResult`), with the time;
+- since 0.5.1, each change of the check the game has chosen for the map's goal, and the map's goal
+  number, with the time. Seen on 2026-12-20 and 2026-12-29: in single player the first two stay
+  silent, through a victory and two defeats. In the game's program the check is kept as a
+  pointer, and a match ends when the win or the lose step takes its place. These places have no
+  name with the loader; they are read only where the game's own instructions that use them are
+  found (builds 1.0.2.3110 and 1.0.2.3117). Seen in the game on 2026-12-29: the LOSE step after a
+  defeat, the WIN step after a victory.
+
+The hook is taken in only while the switch is on. It notes a call and jumps on to the game's
+routine, so no answer is changed, and another plugin that hooks the same routine still sees who
+called.
+
 Not seen in the game yet. Not covered: a sheet the loader gets ready under the name of a
 cosmetic pack's file (loader 2.10.0) is expected to be taken through the game's own name like
 any other, and has not been tried.
+
+### Warcraft I's goals (since 0.6.0)
+
+**Seen in the game on 2026-12-29**: Human 1 and Orc 1 won by building, with the enemy still
+alive (0.6.0); Human 1, Human 4, Orc 1 and Orc 4 lost (0.6.1). Winning by a rescue, by leaving one
+building and by reaching an exit is not seen yet. With "Warcraft I Rules" on, a match on one of the port's maps in
+single player is won and lost by Warcraft I's rules. At the start of the match the plugin puts a
+check of its own where the game keeps its own (see "The end of a match"). The game runs it every
+fifty steps, and it ends the match with the game's own win or lose step, so the Victory and
+Defeat screens are the game's. What a level asks for is read from the map data file beside the
+map (`W1 <level>.w1r`, made by the converter with the map; it must belong to that very map).
+
+The rules, as Warcraft I Remastered's program has them (1.0.0.2762). The person is player 0; the
+enemy is players 1, 2 and 3. A goal is a number whose bits are added up:
+
+| Bit | Levels | Won when |
+|---|---|---|
+| `01` | Human 1, Orc 1 | the person has 6 farms, a hall, and 2 finished houses out of hall, barracks, church and tower (the hall counts as one) |
+| `02` | most levels | the enemy has no units and no buildings |
+| `10` | Orc 6 | player 1 has exactly one building left and the enemy has no units (`02` is then not asked). With none left it is not won |
+| `04` | Human 4, Orc 8 | as many of Lothar or Garona as the level says stand on an exit (Orc 8 also has `02`) |
+| `80` | dungeon customs | any unit of the person's stands on an exit |
+| `40` | Human 2, Orc 2 | asks for nothing; it is about the computer's attacks |
+| `20` | maps for two | no goal: the game's own rules are kept |
+
+Lost, looked at before winning (after it with `01`), and never while something is in training or
+being built:
+
+- no units left, and no finished house or less than 400 gold;
+- only workers left, no hall, and less than 400 gold or less than 400 lumber;
+- with `01` instead: with a hall, no worker and less than 400 gold; without one, no worker or
+  less than 400 gold or less than 400 lumber.
+
+The game's own cheats for winning and losing still work.
+
+**The game's own rules are kept**, and the log says why, when: there is no data file or it is for
+another map; the goal is not known (fan levels) or the map is for two; the person is not player
+0; the build is not 1.0.2.3110 or 1.0.2.3117; fewer than three quarters of the level's units
+stand in their places, which is how a **saved game** is told. So a match that is loaded from a save
+ends by Warcraft II's rules for now. With the switch turned off in a match the game's own check
+judges again from then on.
+
+When the game loads a map it turns every unit into its owner's race: the 19 Ogres of Orc 4 belong
+to the human side and come out Knights, and Griselda, a Grunt on the map, a Footman. 0.6.0 took
+such a map for a saved game (Orc 4: 30 of 50 units found) and left it to the game's own rules. Since
+0.6.1 a unit counts as there in either race's shape, and the log names those that are not there.
+What the units look like is not changed by this: the Ogres are still Knights.
+
+**The Objectives box** (since 0.6.1, seen in the game on 2026-12-29) says what the level asks for, for
+example "Build 6 farms" and "Build a barracks", where the game says "Destroy your enemies" for
+every such map. It does so only in a match the plugin judges, and in English only. The words are
+the port's own (`objectives.rs`). For this the two routines that draw and measure those lines are
+hooked while "Warcraft I Rules" is on; if they cannot be, the box keeps the game's text, the loader's
+log says why, and the goals work all the same.
+
+A line turns green while what it asks for is fulfilled (since 0.12.0, not seen in the game yet), like
+the loader's own green in Warcraft II's missions. It is looked at every fifty steps of the match,
+with the counts the goal is judged by, and goes back to white if, say, one of the six farms burns
+down. When all lines are green the match is won, so a level that asks for one thing only shows its
+green just before the Victory screen. The match's file says `goals: fulfilled now: ...` at each change.
+
+Garona is a Grunt among others in Warcraft II, so the one to rescue is followed from the start of
+the match by its place in the game's list of units.
+
+If the plugin cannot read the match any more, it puts the game's own check back for the rest of it
+and says so. If Lothar or Garona dies, the level cannot be won any more, and is not lost for that
+alone: no such rule was found in Warcraft I's check.
+
+The match's file gets a line when the plugin begins to judge, when a building falls or somebody
+reaches an exit, and at the end: `goals: WON by Warcraft I's rules: ...` with all the counts.
+
+### The campaigns (since 0.7.0)
+
+**Not seen in the game yet.** The plugin keeps the order of Warcraft I's two campaigns and what has
+been won of them. The missions are the maps `W1 human01` to `W1 human12` and `W1 orc01` to `W1 orc12`,
+in that order. On the plugin's card in the plugin manager there is a button for each side ("Human
+campaign: 3 of 12 won (show)") that opens its twelve missions:
+
+    3. WON (won 1, lost 2)
+    4. NEXT: map "W1 human04" (lost 1)
+    5. locked (win 4 first)
+
+- A match counts when the plugin itself judged it (above). A saved game, a match on Warcraft II's
+  rules and one ended by the game's cheat for winning or losing do not count.
+- **The missions are locked, as Warcraft II's own campaigns are (since 0.9.0).** Each side has a count
+  of missions won. The one after it is open; the later ones are locked until it is won. A won
+  mission can be played again.
+- **What the lock cannot do:** the maps are in the game's list of custom scenarios, which a plugin
+  cannot lock, so a locked map still starts there. The plugin then says over the map which mission
+  must be won first, and the match does not count, won or lost.
+- Warcraft II's own campaigns and its file of their progress are not touched.
+- **"Reset campaign progress"** starts both sides over. It asks first.
+
+It is kept in `campaign.txt` in the plugin's data folder (`w2r\plugins\w1r-port\data`). A reset puts
+the file aside as `campaign-before-reset.txt`; to take a reset back, close the game and give it its old
+name. A file that cannot be understood is put aside as `campaign-unreadable.txt`.
+
+There are no cutscenes. The briefings came with 0.8.0, and the main menu's way in with 0.11.0:
+
+### Main Menu > Campaign (since 0.11.0)
+
+**Not seen in the game yet.** The Campaign button first asks: Warcraft I or Warcraft II.
+
+- **Warcraft II** opens the game's own campaign screen, as it always was.
+- **Warcraft I** opens the port's: Orc Campaign or Human Campaign, then that side's twelve missions
+  (won, next, or locked, and locked ones cannot be pressed), then the mission's briefing with Start.
+- Previous goes back one screen, and from the first one to the main menu.
+
+A mission starts as a custom scenario does, with everything as the map has it, and is won, lost and
+counted like one started by hand. The plugin goes through the game's own custom scenario screen for
+that, which may be seen for a moment. Warcraft II's campaigns, their places and `GlobalSave.json` have
+no part in it. After a match the game goes back to its main menu.
+
+The port's maps must be in the game's `Maps` folder or in a folder in it; otherwise the briefing says
+so and Start is grey. It is under the switch "Warcraft I Rules". Where a part of the game is not as the
+plugin knows it, the Campaign button stays the game's own and the log says why (`menu: ...`).
+
+The screens have the game's parchment and buttons, and no drawings or Warcraft I logo yet.
+
+### The briefings (since 0.8.0)
+
+**Not seen in the game yet.** Before a mission the player can read Warcraft I's briefing: the place's
+name, the story and the goals. **The texts are not in the plugin.** It reads them, when they are to be
+shown, from the player's own Warcraft I Remastered (`x86\Data\strings\<language>.json`), in the
+language Warcraft II runs in, or in English where that cannot be told. Nothing of them is copied,
+kept or written to a log.
+
+- **Over the map**, when a mission begins that the plugin judges. **Alt+B** shuts it and opens it
+  again (Ctrl+Alt+B if another plugin has Alt+B; the log says which). It goes by itself after a minute.
+  The game does not wait: the loader has no screen a plugin could show before a match.
+- **On the plugin's card**, under an opened campaign: "Briefing of human04 (show)" for the mission
+  that is next. This one can be read in peace, before the match.
+- **Before the match** (since 0.11.0), when the mission is started from the main menu. It is then not
+  put over the map again; the keys still open it.
+- A saved game does not put it up by itself. Nor does a match where the loader gave neither key:
+  then it is on the card only.
+- Without Warcraft I on the computer the card says so, and nothing else changes.
+
+Not in it: the spoken briefing, the moving picture behind it, and the pages after a mission.
 
 ## The file watcher ("Watch File Reads", off by default)
 
@@ -212,7 +408,8 @@ loader, by the names and shapes the loader publishes:
 - `StbiLoad` (since 0.2.4), which opens a picture file by its path and hands back its pixels.
   It is how the game gets its HD pictures, the sheets of units among them; the first three
   only ever see an HD sheet's description (`.json`). The plugin hooks it only where the loader
-  puts it at the place it has in game build 1.0.2.2818, and says so in its log otherwise.
+  puts it at the place it has in a game build it knows (1.0.2.2818, since 0.4.2 1.0.2.3110, since 0.5.0 1.0.2.3117),
+  and says so in its log otherwise.
 
 Every request is written down. All but the few files handed over on the port's maps (above;
 they are marked "handed over" in the list) are passed on exactly as they came, and every answer
@@ -313,5 +510,29 @@ The game is a 32-bit program, so the plugin is built for it:
 A package is a zip with `plugin.json`, `w1r_port_plugin.dll` and this file at its top, named
 `w1r-port-<version>.zip`. Install it with the loader ("Install from file...", or
 `w2r-loader install-file <zip>`); the loader must be set to allow native plugins from files.
+
+## A new build of the game
+
+The loader loads a plugin only for the game builds its `plugin.json` names (`game_builds`), and
+says `E_BUILD` in its log for any other. When the game is updated:
+
+1. the loader itself must know the new build first (its log says `build-guard: PASSED`);
+2. the plugin's one place of its own in the game's program, the loading of a picture, is looked
+   up again. The loader's log names it at every start (`hooked StbiLoad @ ...`); the routine
+   there must still be the one the hook is written for;
+3. the four places of the looks' tables (`logic.rs`) are checked the same way;
+4. the game's art is compared with what the built files were made from. If a sheet changed,
+   `w1r-port unit-sheets` is run again; a lot whose game files have other sizes is not handed
+   over until then.
+
+For build 1.0.2.3110 (2026-12-09, plugin 0.4.2): the picture load moved from `0x107D70` to
+`0x1081C0` and is the same routine; the tables did not move; of the game's data only its text
+files changed, so nothing had to be built again.
+
+For build 1.0.2.3117 (2026-12-15, plugin 0.5.0): the picture load is where 3110 has it, and the
+same routine (its first 2048 bytes alike, the places it calls apart); every use of the four
+tables is at the same place; the program's parts have the same sizes. Of the game's data no
+the data folder has the same files,
+and those compared were alike byte for byte.
 
 Our code is MIT. The plugin holds no game data.
