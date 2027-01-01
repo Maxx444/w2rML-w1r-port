@@ -4,7 +4,7 @@
 //!
 //! It holds facts, not behaviour, and nothing in here reads a file: text goes in and out.
 
-use crate::level::{AttackSize, Route, RoutePoint};
+use crate::level::{AttackSize, Plan, Route, RoutePoint};
 use crate::pud::{self, Pud};
 use crate::{Error, Result};
 use std::fmt::Write;
@@ -109,6 +109,8 @@ pub struct MapData {
     pub goal: Option<Goal>,
     /// Slot and group sizes, one for each computer side.
     pub attacks: Vec<(u8, AttackSize)>,
+    /// The computer's table of this level. None in a file from before 2026-12-31, and where the goal is unknown.
+    pub plan: Option<Plan>,
     pub routes: Vec<Route>,
     pub units: Vec<Placed>,
     pub left_out: Vec<LeftOut>,
@@ -145,6 +147,10 @@ impl MapData {
         }
         for (slot, a) in &self.attacks {
             line!("attack {slot} {} {} {}", a.first, a.largest, a.growth);
+        }
+        if let Some(p) = &self.plan {
+            let list = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
+            line!("plan {:x} {} {} {}", p.allowed, p.workers, list(&mut p.pauses.iter().map(|n| *n as u32)), list(&mut p.research.iter().map(|n| *n as u32)));
         }
         for r in &self.routes {
             line!("route {} {}", r.chance, r.points.len());
@@ -188,6 +194,7 @@ impl MapData {
         }
 
         let (mut level, mut pud, mut goal, mut ended) = (None, None, None, false);
+        let mut plan = None;
         let (mut sides, mut attacks, mut routes) = (Vec::<Side>::new(), Vec::<(u8, AttackSize)>::new(), Vec::new());
         let (mut units, mut left_out, mut exits, mut doors) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         while let Some((n, text)) = lines.next() {
@@ -236,6 +243,19 @@ impl MapData {
                     }
                     let (first, largest, growth) = (w.number("the first group")?, w.number("the largest group")?, w.number("the growth")?);
                     attacks.push((slot, AttackSize { first, largest, growth }));
+                }
+                "plan" => {
+                    let allowed = hex(n, w.word("what may be trained")?)?;
+                    let allowed = u32::try_from(allowed).or_else(|_| fault(n, "what may be trained is more than four bytes"))?;
+                    let workers = w.number("the workers wanted")?;
+                    let (mut pauses, mut research) = ([0; 16], [0; 10]);
+                    for pause in &mut pauses {
+                        *pause = w.number("a pause")?;
+                    }
+                    for had in &mut research {
+                        *had = w.number("a research")?;
+                    }
+                    once(n, "plan", &mut plan, Plan { allowed, workers, pauses, research })?;
                 }
                 "route" => {
                     let chance = w.number("the chance")?;
@@ -296,7 +316,7 @@ impl MapData {
         if !routes.is_empty() && (goal.is_none() || routes.iter().map(|r: &Route| r.chance as u32).sum::<u32>() != 100) {
             return wrong("the routes' chances do not add up to 100, or the goal is unknown and there are routes");
         }
-        Ok(MapData { level, pud, sides, goal, attacks, routes, units, left_out, exits, doors })
+        Ok(MapData { level, pud, sides, goal, attacks, plan, routes, units, left_out, exits, doors })
     }
 
     /// Reads a file's text for the map with these bytes. It refuses one made for another map, and
@@ -499,6 +519,7 @@ end 8cba270e91a86ab1
         data.left_out.push(LeftOut { slot: 1, w1_kind: 20, at: (63, 0) });
         data.doors.push((0, 63));
         data.routes[0].points[0].units = -1;
+        data.plan = Some(Plan { allowed: 0x21_FBDB, workers: 4, pauses: std::array::from_fn(|i| i as u16 * 500), research: [0, 1, 2, 255, 0, 0, 0, 0, 0, 1] });
         assert_eq!(MapData::parse(&data.to_text()).unwrap(), data);
         // a fan level: nothing known of its goal or its attacks
         (data.goal, data.attacks, data.routes) = (None, Vec::new(), Vec::new());

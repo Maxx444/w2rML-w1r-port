@@ -65,6 +65,7 @@ the Warcraft II map. Unit types are given in both games' numbers.
 | `side` | slot, `person` / `computer` / `rescue`, `human` / `orc`, gold, lumber | one for each slot in use, neutral left out |
 | `goal` | goal byte (2 hex digits), rescue count; or the one word `unknown` | 1 |
 | `attack` | slot, first group's size, largest group's size, growth | one for each computer side; none where the goal is `unknown` |
+| `plan` | what may be trained (hex), workers wanted, 16 pauses, 10 researches | 0 or 1; since 2026-12-31. What each means: `docs/w1r-port-computer-player.md` |
 | `route` | chance in percent, number of points | 0 to 4 in the game's levels |
 | `point` | units, x, y | as many as the `route` line above says, directly after it |
 | `unit` | index, slot, Warcraft I type, Warcraft II type, x, y, Warcraft I x, Warcraft I y, then marks | one for each unit and building on the map, in the map's order |

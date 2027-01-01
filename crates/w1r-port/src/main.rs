@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use w1_formats::level::{unit_name, Level, LevelKind, GOLD_MINE, MINE_GOLD_DEFAULT};
 use w1_formats::program::Numbers;
-use w1_formats::level::{AttackSize, Placement, Route};
+use w1_formats::level::{AttackSize, Plan, Placement, Route};
 use w1_formats::mapdata::{self, Control, Fingerprint, Goal, LeftOut, MapData, Placed, Race};
 use w1_formats::pud::{self, Pud, PudUnit};
 use w1_formats::save::Save;
@@ -1130,6 +1130,7 @@ struct Orders {
     routes: Vec<Route>,
     /// Of players 1, 2 and 3.
     attack_sizes: [AttackSize; 3],
+    plan: Option<Plan>,
 }
 
 fn source_from_level(root: &Path, level_name: &str, variant: usize) -> Result<MapSource, Box<dyn std::error::Error>> {
@@ -1160,6 +1161,7 @@ fn source_from_level(root: &Path, level_name: &str, variant: usize) -> Result<Ma
             goal: Goal { flags: l.level.goal_flags, rescue_count: l.level.rescue_count },
             routes: l.level.routes,
             attack_sizes: l.level.attack_sizes,
+            plan: l.level.plan,
         }),
     })
 }
@@ -1914,6 +1916,7 @@ fn make_pud(
         sides: map_sides,
         goal: source.orders.as_ref().map(|o| o.goal),
         attacks,
+        plan: source.orders.as_ref().and_then(|o| o.plan),
         routes: source.orders.as_ref().map_or_else(Vec::new, |o| o.routes.clone()),
         units: listed,
         left_out,

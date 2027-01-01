@@ -121,6 +121,32 @@ pub const SHEET_UNITS: &[UnitArt] = &[UnitArt {
     w2_slot: 55,
     w2_pixels: 56,
     voice: &[],
+}, UnitArt {
+    // Warcraft I's two wizard types use the same side-specific art but have different
+    // Warcraft I animation scripts and occupy different Warcraft II units.
+    key: "conjurer",
+    side: Side::Human,
+    w1_sprite: "data/art/unit/human/wizard",
+    w1_sheet: "human",
+    w1_prefix: "human/wizard.grp/wizard_",
+    like: "Mage",
+    name: "Conjurer",
+    w1_kind: 10,
+    w2_slot: 10,
+    w2_pixels: 72,
+    voice: &[],
+}, UnitArt {
+    key: "warlock",
+    side: Side::Orc,
+    w1_sprite: "data/art/unit/orc/wizard",
+    w1_sheet: "orc",
+    w1_prefix: "orc/wizard.grp/wizard_",
+    like: "Death Knight",
+    name: "Warlock",
+    w1_kind: 11,
+    w2_slot: 11,
+    w2_pixels: 72,
+    voice: &[],
 }];
 
 /// One of Warcraft II's voices: its folder under `Data\Gamesfx`, and its files. `what`, `yes`
@@ -370,13 +396,14 @@ impl Terrain {
 
     /// How many cells across a Warcraft I building stands on, from its old sprite's canvas: a
     /// cell is 16 old pixels, and the canvas is the ground and half a cell more on every side
-    /// (48 for the Farm's 2 cells, 64 for the Town Hall's 3).
+    /// (48 for the Farm's 2 cells, 64 for the Town Hall's 3). Warcraft I's Kennel is 3 by 2;
+    /// it is placed over Warcraft II's square Ogre Mound, so use the wider footprint.
     pub fn cells(root: &Path, sprite: &str) -> Result<usize, AnyError> {
         let (old, _) = Self::old(root, sprite, 0)?;
-        if old.canvas.0 != old.canvas.1 || old.canvas.0 < 32 || !old.canvas.0.is_multiple_of(16) {
+        if old.canvas.0 < 32 || old.canvas.1 < 32 || !old.canvas.0.is_multiple_of(16) || !old.canvas.1.is_multiple_of(16) {
             return Err(format!("{sprite}: a canvas of {} x {} is not a building's as this tool knows them", old.canvas.0, old.canvas.1).into());
         }
-        Ok(old.canvas.0 / 16 - 1)
+        Ok((old.canvas.0.max(old.canvas.1)) / 16 - 1)
     }
 
     /// The measure (Warcraft II HD pixels to one Warcraft I pixel) at which these frames, each

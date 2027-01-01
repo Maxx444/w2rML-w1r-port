@@ -67,13 +67,15 @@ const STEMS: &[(&str, &str)] = &[
     ("raider", "knight"),
     ("spearman", "spear"),
     ("skeleton", "skeleton"),
+    ("conjurer", "wizard"),
+    ("warlock", "dknight"),
 ];
 
-/// The buildings that have a true counterpart in Warcraft II (the port's own pairing), and the
-/// Gold Mine: a name, the folder and file of Warcraft I's sprite, the folder and file of
+/// The buildings that have a true counterpart in Warcraft II (the port's own pairing), the four
+/// Warcraft I advanced buildings placed over unused Warcraft II counterparts, and the Gold Mine:
+/// a name, the folder and file of Warcraft I's sprite, the folder and file of
 /// Warcraft II's, and which of the game's groups of sheets it is in (`<group>_era`: the
-/// buildings are drawn afresh for each terrain). The four that have only a stand-in (Temple,
-/// Kennel, Stormwind Keep, Blackrock Spire) are not here yet.
+/// buildings are drawn afresh for each terrain).
 ///
 /// Warcraft I keeps a building in two files, `<name>_1` (three pictures of it being built, the
 /// first two a building site that all share) and `<name>_2` (finished). Warcraft II keeps two
@@ -94,6 +96,10 @@ const BUILDINGS: &[Building] = &[
     Building { key: "town hall", w1: ("orc", "thall"), w2: ("orc", "thall"), group: "orc", one_picture: false },
     Building { key: "lumber mill", w1: ("orc", "lumber"), w2: ("orc", "lmill"), group: "orc", one_picture: false },
     Building { key: "blacksmith", w1: ("orc", "black"), w2: ("orc", "black"), group: "orc", one_picture: false },
+    Building { key: "temple", w1: ("orc", "temple"), w2: ("orc", "temple"), group: "orc", one_picture: false },
+    Building { key: "kennel", w1: ("orc", "kennel"), w2: ("orc", "ogrecamp"), group: "orc", one_picture: false },
+    Building { key: "Stormwind Keep", w1: ("human", "strmwind"), w2: ("human", "castle"), group: "human", one_picture: true },
+    Building { key: "Blackrock Spire", w1: ("orc", "blakrock"), w2: ("orc", "blakrock"), group: "orc", one_picture: true },
     Building { key: "gold mine", w1: ("other", "mine"), w2: ("other", "mine"), group: "common", one_picture: true },
 ];
 
@@ -119,6 +125,11 @@ const TERRAINS: &[(&str, &str)] = &[("forest", "forest"), ("swamp", "xswamp"), (
 /// for a few (`l_`) and draws the rest from the forest's files, out of its own sheets.
 fn stem_in(era: &str, stem: &str) -> String {
     match era {
+        // Ogre Mound's themed sprite files drop the "camp" part of its forest name.
+        "xswamp" if stem == "ogrecamp" => "x_ogre".to_string(),
+        "winter" if stem == "ogrecamp" => "s_ogre".to_string(),
+        "xswamp" if stem == "blakrock" => "x_blakrk".to_string(),
+        "winter" if stem == "blakrock" => "s_blakrk".to_string(),
         "xswamp" => format!("x_{stem}"),
         "winter" => format!("s_{stem}"),
         "swamp" if matches!(stem, "farm" | "lmill" | "mine") => format!("l_{stem}"),
@@ -570,6 +581,13 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
             let (mut pictures, mut masks, mut gone, mut keys, mut cut, mut smaller) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
             let (mut classic, mut regrounded, mut classic_smaller) = (Vec::new(), Vec::new(), Vec::new());
             for b in BUILDINGS.iter().filter(|b| b.group == group) {
+                // The two Warcraft I keeps live in the faction unit atlases, rather than in
+                // the terrain-specific building atlas used by the other structures.
+                let art = match b.w1.1 {
+                    "strmwind" => unitart::Terrain::read(root, "human")?,
+                    "blakrock" => unitart::Terrain::read(root, "orc")?,
+                    _ => unitart::Terrain::read(root, w1_terrain)?,
+                };
                 let stem = stem_in(era, b.w2.1);
                 let entry = &listed["sprites"][format!("art/unit/{}/{stem}.grp", b.w2.0)];
                 if entry["atlas"].as_str() != Some(&format!("{group}_era")) || entry["prefix"].as_str() != Some(&format!("{stem}_")) {
@@ -600,14 +618,14 @@ fn buildings(root: &Path, w2_data: &Path, listed: &serde_json::Value, out: &Path
                 let own_ground = cells != stock_cells;
                 let mut players = Vec::new();
                 let canvas = if own_ground { (cells * 216 + 122, cells * 216 + 122) } else { stock_canvas };
-                let per_w1_pixel = terrain.measure_that_fits(root, &sources, canvas.0)?;
+                let per_w1_pixel = art.measure_that_fits(root, &sources, canvas.0)?;
                 if per_w1_pixel < unitart::W2_HD_PER_W1_PIXEL {
                     smaller.push(format!("{} at {:.1}%", b.key, per_w1_pixel / unitart::W2_HD_PER_W1_PIXEL * 100.0));
                 }
                 for (target, (sprite, index)) in sources.iter().enumerate() {
                     let name = format!("{stem}_{target}");
                     let canvas = if own_ground { canvas } else { stock[0].frames[&frame_names[target][0]].1.canvas };
-                    let (picture, mask, was_cut) = terrain.frame(root, sprite, *index, canvas.0, per_w1_pixel)?;
+                    let (picture, mask, was_cut) = art.frame(root, sprite, *index, canvas.0, per_w1_pixel)?;
                     if was_cut {
                         cut.push(name.clone());
                     }
@@ -1159,6 +1177,8 @@ mod tests {
         assert_eq!(stem_in("forest", "barr"), "barr");
         assert_eq!(stem_in("xswamp", "barr"), "x_barr");
         assert_eq!(stem_in("winter", "church"), "s_church");
+        assert_eq!((stem_in("winter", "ogrecamp"), stem_in("xswamp", "ogrecamp")), ("s_ogre".to_string(), "x_ogre".to_string()));
+        assert_eq!((stem_in("winter", "blakrock"), stem_in("xswamp", "blakrock")), ("s_blakrk".to_string(), "x_blakrk".to_string()));
         // the wasteland has sprites of its own for three and the forest's for the rest
         assert_eq!((stem_in("swamp", "farm"), stem_in("swamp", "lmill"), stem_in("swamp", "mine")), ("l_farm".to_string(), "l_lmill".to_string(), "l_mine".to_string()));
         assert_eq!(stem_in("swamp", "barr"), "barr");
@@ -1167,7 +1187,7 @@ mod tests {
 
     #[test]
     fn every_building_has_one_place_in_one_of_the_games_three_groups() {
-        assert_eq!(BUILDINGS.len(), 15);
+        assert_eq!(BUILDINGS.len(), 19);
         for (i, a) in BUILDINGS.iter().enumerate() {
             assert!(["human", "orc", "common"].contains(&a.group), "{}", a.key);
             // a side's buildings are in that side's sheets, and the Gold Mine in the shared ones

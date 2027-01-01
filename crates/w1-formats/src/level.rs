@@ -148,6 +148,23 @@ pub struct AttackSize {
     pub growth: u16,
 }
 
+/// What a level tells its computer sides to do: its own table for each mission. What the game does
+/// with each number was read in the program (`docs/w1r-port-computer-player.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    /// What may be trained, one bit each: 0 Footman and Grunt, 2 catapults, 3 Knight and Raider, 4 Archer
+    /// and Spearman (header 0x00).
+    pub allowed: u32,
+    /// How many workers a side wants (header 0x98, player 1).
+    pub workers: u16,
+    /// The pause between two trainings of a building, for types 34 to 49, in "thinks" of nine ticks
+    /// (header 0x3A).
+    pub pauses: [u16; 16],
+    /// The ten things to research, and whether a side has each: 255 never, 0 not yet (header 0x04,
+    /// player 1).
+    pub research: [u8; 10],
+}
+
 /// Everything one start of the level puts on the map.
 #[derive(Clone, Debug, Default)]
 pub struct Placement {
@@ -180,6 +197,8 @@ pub struct Level {
     /// Attack group sizes of players 1, 2 and 3 (header words from 0xA2, 0xC0 and 0xAC). That the
     /// three places are those players is a reading, not proven: in every level they are equal.
     pub attack_sizes: [AttackSize; 3],
+    /// The computer's table. None in the older layout, which has it elsewhere.
+    pub plan: Option<Plan>,
     /// The game walks these lists in order and places ONE entry of each, picked at random.
     pub choices: Vec<Vec<Entry>>,
     /// The mission objective, as stored (lines separated by a line feed).
@@ -476,6 +495,12 @@ impl Level {
                 largest: u16le(b, at(0xC0) + i * 2),
                 growth: u16le(b, at(0xAC) + i * 2),
             }),
+            plan: (!old_layout).then(|| Plan {
+                allowed: u32le(b, 0),
+                workers: u16le(b, 0x98),
+                pauses: std::array::from_fn(|i| u16le(b, 0x3A + i * 2)),
+                research: std::array::from_fn(|i| b[0x04 + i * 5 + 1]),
+            }),
             choices,
             objective,
             goal_flags: b[at(0x8E)],
@@ -668,6 +693,22 @@ mod tests {
         assert_eq!(orc01.routes.iter().map(|r| (r.chance, r.points.len())).collect::<Vec<_>>(), [(70, 2), (30, 3)]);
         assert_eq!(orc01.attack_sizes, [AttackSize { first: 1, largest: 6, growth: 3 }; 3]);
         assert!(level(&root, "one_f01").routes.is_empty());
+    }
+
+    #[test]
+    fn every_mission_has_its_computers_table() {
+        let Some(root) = installed() else { return };
+        for side in ["human", "orc"] {
+            for n in 1..=12 {
+                let plan = level(&root, &format!("{side}{n:02}")).plan.expect("a table");
+                assert_eq!((plan.workers, plan.pauses[6], plan.pauses[8]), (4, 50, 8000), "{side}{n:02}");
+                assert!(plan.pauses[0] == plan.pauses[1] && plan.pauses[2] == plan.pauses[3], "both races alike: {side}{n:02}");
+            }
+        }
+        // the last mission lets the computer rest longest, and allows everything
+        let last = level(&root, "human12").plan.unwrap();
+        assert_eq!((last.allowed & 0x1D, last.pauses[0], last.pauses[4]), (0x1D, 1000, 2400));
+        assert_eq!(level(&root, "human01").plan.unwrap().allowed & 0x1D, 1, "Grunts only");
     }
 
     #[test]
