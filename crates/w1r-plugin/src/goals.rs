@@ -25,7 +25,7 @@ pub(crate) const TUTORIAL: u8 = 0x01;
 pub(crate) const DESTROY: u8 = 0x02;
 pub(crate) const RESCUE: u8 = 0x04;
 pub(crate) const LEAVE_ONE: u8 = 0x10;
-const TWO_PLAYERS: u8 = 0x20;
+pub(crate) const TWO_PLAYERS: u8 = 0x20;
 pub(crate) const REACH_EXIT: u8 = 0x80;
 
 /// The person is player 0 in every level, and Warcraft I looks at players 1 to 3 as the enemy.
@@ -431,7 +431,7 @@ pub fn set(wanted: bool) {
 /// The type that stands for this one with the other race. When the game loads a map it turns every
 /// unit into its owner's race (two lists in its program, the same in all three builds): an Ogre on
 /// a human side comes out a Knight. Its types go in pairs, human even and orc odd.
-fn other_race(kind: u8) -> Option<u8> {
+pub(crate) fn other_race(kind: u8) -> Option<u8> {
     matches!(kind, 0..=19 | 26..=33 | 36..=43 | 58..=91 | 96..=99).then_some(kind ^ 1)
 }
 

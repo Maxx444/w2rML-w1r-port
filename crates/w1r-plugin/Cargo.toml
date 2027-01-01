@@ -1,7 +1,7 @@
 [package]
 name = "w1r-plugin"
 description = "The Warcraft I port's own plugin for the W2R Mod Loader: rules a map cannot carry and files a map load asks for (work in progress; this version ends a match by Warcraft I's goals and hands the game built pictures, on the port's maps in single player)"
-version = "0.12.0"
+version = "0.18.3"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -24,6 +24,5 @@ w2r-abi = { git = "https://github.com/hastinbe/w2r-sdk", rev = "d08c52b47fe5ddec
 # reading of plugin.json, so that a manifest the loader would refuse fails them.
 w2r-formats = { git = "https://github.com/hastinbe/w2r-sdk", rev = "d08c52b47fe5ddec8cc7d7c0603e46c576391adf" }
 
-[dev-dependencies]
-# For the test that looks at the installed games' loading pictures. Not part of the plugin.
+# Reads Warcraft I's menu pictures a row at a time (`art.rs`): they are too big to be read whole.
 png = "0.18"

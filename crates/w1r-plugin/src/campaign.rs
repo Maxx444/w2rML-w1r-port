@@ -6,14 +6,19 @@
 //! plugin manager, and can reset it there.
 //!
 //! **The missions are locked in Warcraft II's own way (since 0.9.0)**: a side has a count of missions
-//! won, the one after it is open, and the later ones are locked until it is won. A match on a
-//! locked mission does not count. The game's list of scenarios cannot be locked by a plugin, so the
-//! map itself still starts there; the player is told (`briefing.rs`). The game's own campaigns and
+//! won, the one after it is open, and the later ones are locked until it is won. Only a
+//! match started from the port's own menu counts (since 0.16.0, `menu.rs`). The game's list of scenarios
+//! cannot be locked by a plugin, so each map still starts there; the player is told that such a match
+//! changes nothing here (`briefing.rs`). The game's own campaigns and
 //! its file of their progress are not touched.
 //!
 //! It is kept in one small text file in the plugin's data folder. The file is written anew beside
 //! the old one and then put in its place, so a crash leaves one of the two whole. A reset puts the
 //! file aside under another name.
+//!
+//! **What was won in Warcraft I Remastered can be brought in (since 0.15.0)**, by a button on the card. That
+//! game keeps a count of missions done for each side in `GlobalSave.json`, in its folder of saved
+//! games. It is only read. An import only ever adds victories, and keeps a copy of the file from before.
 //!
 //! The briefings are in `briefing.rs`, and the campaigns' screens in the main menu in `menu.rs`.
 
@@ -22,6 +27,7 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use w2r_formats::json;
 
 pub const MISSIONS: usize = 12;
 
@@ -129,6 +135,13 @@ impl Progress {
         self.tries[side as usize].iter().take_while(|t| t.won > 0).count()
     }
 
+    /// Counts the first so many missions of a side as won, once each, where they are not. Says how many
+    /// that were.
+    fn import(&mut self, side: Side, done: usize) -> usize {
+        let new = self.tries[side as usize].iter_mut().take(done).filter(|t| t.won == 0);
+        new.map(|t| t.won = 1).count()
+    }
+
     /// The mission of a side that is open and not won; `None` when all are won.
     pub fn next(&self, side: Side) -> Option<Mission> {
         Mission::new(side, self.won(side) + 1)
@@ -202,6 +215,7 @@ impl Progress {
 const FILE: &str = "campaign.txt";
 const FILE_NEW: &str = "campaign.new.txt";
 const FILE_RESET: &str = "campaign-before-reset.txt";
+const FILE_IMPORT: &str = "campaign-before-import.txt";
 const FILE_UNREADABLE: &str = "campaign-unreadable.txt";
 
 /// The progress and the folder it is kept in.
@@ -247,6 +261,45 @@ impl Book {
     }
 }
 
+/// How many missions of each side Warcraft I Remastered says are done, in the order of `SIDES`.
+fn done_there(bytes: &[u8]) -> Option<[usize; 2]> {
+    let value = json::parse(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)).ok()?;
+    let missions = value.get("missionsCompleted")?;
+    let count = |side: Side| missions.get(side.key())?.as_number()?.as_u64()?.try_into().ok().filter(|n| *n <= MISSIONS);
+    Some([count(SIDES[0])?, count(SIDES[1])?])
+}
+
+/// Warcraft I Remastered's folder of saved games: beside Warcraft II's, in which the plugin is.
+fn w1_saves(plugin: &Path) -> Option<PathBuf> {
+    let w2 = plugin.ancestors().find(|folder| folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case("Warcraft2Remastered")))?;
+    Some(w2.with_file_name("WarcraftRemastered"))
+}
+
+const W1_FILE: &str = "GlobalSave.json";
+
+impl Book {
+    /// Takes over what the file in Warcraft I's folder says is won. The answer: how many missions of
+    /// each side are new.
+    fn import(&mut self, saves: &Path) -> Result<[usize; 2], String> {
+        let bytes = fs::read(saves.join(W1_FILE)).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "Warcraft I Remastered has none on this computer".to_string(),
+            kind => format!("Warcraft I's could not be read ({kind})"),
+        })?;
+        let done = done_there(&bytes).ok_or("Warcraft I's is not in a form this version knows")?;
+        let before = self.progress.clone();
+        let new = [0, 1].map(|n| self.progress.import(SIDES[n], done[n]));
+        if new == [0, 0] {
+            return Ok(new);
+        }
+        let kept = fs::create_dir_all(&self.folder).and_then(|()| fs::write(self.folder.join(FILE_IMPORT), before.to_text()));
+        if let Err(why) = kept.map_err(|e| format!("a copy could not be kept, so nothing was changed ({})", e.kind())).and_then(|()| self.save()) {
+            self.progress = before;
+            return Err(why);
+        }
+        Ok(new)
+    }
+}
+
 static BOOK: Mutex<Option<Book>> = Mutex::new(None);
 /// The mission that is being played.
 static PLAYED: Mutex<Option<Mission>> = Mutex::new(None);
@@ -268,17 +321,28 @@ pub fn reset() -> Result<(), String> {
     with_book(Book::reset)
 }
 
-/// The mission to be won first, if this one is locked. Without a readable file nothing is.
-pub fn locked_behind(m: Mission) -> Option<Mission> {
-    let progress = progress().ok()?;
-    (progress.standing(m) == Standing::Locked).then(|| progress.next(m.side)).flatten()
+/// Brings in what was won in Warcraft I Remastered. The answer is for the card.
+pub fn import() -> Result<String, String> {
+    let saves = crate::journal::own_file().and_then(|file| w1_saves(&file)).ok_or("the folder of saved games was not found")?;
+    with_book(|book| book.import(&saves).map(|new| imported(new, &book.progress)))
 }
 
-/// A match begins on this map. The answer is for the log.
-pub fn match_begins(map: Option<&str>) -> Option<String> {
-    let mission = map.and_then(Mission::of_map);
-    *PLAYED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = mission;
+fn imported(new: [usize; 2], progress: &Progress) -> String {
+    if new == [0, 0] {
+        return "Warcraft I has no victories that are not here already.".to_string();
+    }
+    let [human, orc] = SIDES.map(|side| format!("{} {} of {MISSIONS}", side.name(), progress.won(side)));
+    format!("Brought in {} from Warcraft I. Won now: {human}, {orc}.", if new[0] + new[1] == 1 { "1 mission".to_string() } else { format!("{} missions", new[0] + new[1]) })
+}
+
+/// A match begins, on this mission if it is one. `counts`: it was started from the port's menu. The
+/// answer is for the log.
+pub fn match_begins(mission: Option<Mission>, counts: bool) -> Option<String> {
+    *PLAYED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = mission.filter(|_| counts);
     let mission = mission?;
+    if !counts {
+        return Some(format!("campaign: this is mission {}, not started from the campaign menu, so it does not count", mission.name()));
+    }
     Some(match progress() {
         Ok(progress) => format!("campaign: this is mission {}, {}", mission.name(), progress.line(mission).trim_start()),
         Err(why) => format!("campaign: this is mission {}; {why}", mission.name()),
@@ -304,6 +368,15 @@ pub fn judged(verdict: Verdict) -> Option<Result<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_match_from_the_menu_counts() {
+        let mission = Some(m(Side::Human, 2));
+        assert!(match_begins(mission, false).unwrap().ends_with("does not count"));
+        assert!(judged(Verdict::Won).is_none(), "nothing is written for it");
+        assert_eq!(match_begins(None, true), None);
+        assert!(judged(Verdict::Won).is_none());
+    }
 
     fn m(side: Side, number: usize) -> Mission {
         Mission::new(side, number).unwrap()
@@ -378,6 +451,54 @@ mod tests {
             assert_eq!(Progress::parse(broken), None, "{broken:?}");
         }
         assert_eq!(Progress::parse(&text[..text.len() - 4]), None, "cut off");
+    }
+
+    #[test]
+    fn warcraft_ones_count_is_read() {
+        assert_eq!(done_there(br#"{"missionsCompleted":{"orc":0,"human":4}}"#), Some([4, 0]));
+        assert_eq!(done_there(b"\xEF\xBB\xBF{\"missionsCompleted\": {\"human\": 12, \"orc\": 3, \"else\": 1}}"), Some([12, 3]));
+        for other in ["", "{}", r#"{"missionsCompleted":{"human":4}}"#, r#"{"missionsCompleted":{"orc":13,"human":4}}"#, r#"{"missionsCompleted":{"orc":-1,"human":4}}"#, r#"{"missionsCompleted":{"orc":"1","human":4}}"#] {
+            assert_eq!(done_there(other.as_bytes()), None, "{other}");
+        }
+        assert_eq!(w1_saves(Path::new(r"D:\Saved Games\Warcraft2Remastered\w2r\plugins\w1r-port\x.dll")), Some(PathBuf::from(r"D:\Saved Games\WarcraftRemastered")));
+        assert_eq!(w1_saves(Path::new(r"D:\Games\x.dll")), None);
+    }
+
+    #[test]
+    fn an_import_only_adds() {
+        let root = std::env::temp_dir().join(format!("w1r-import-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (ours, theirs) = (root.join("ours"), root.join("theirs"));
+        fs::create_dir_all(&theirs).unwrap();
+        let mut book = Book::open(&ours).unwrap();
+        assert!(book.import(&theirs).unwrap_err().contains("none on this computer"));
+        // Human 1 won twice and lost once here, and three of the orcs' won, more than there
+        for (side, n, verdict) in [(Side::Human, 1, Verdict::Won), (Side::Human, 1, Verdict::Won), (Side::Human, 1, Verdict::Lost), (Side::Orc, 1, Verdict::Won), (Side::Orc, 2, Verdict::Won), (Side::Orc, 3, Verdict::Won)] {
+            assert!(book.progress.record(m(side, n), verdict));
+        }
+        book.save().unwrap();
+        let before = book.progress.clone();
+        let there = br#"{"missionsCompleted":{"orc":1,"human":4}}"#;
+        fs::write(theirs.join(W1_FILE), there).unwrap();
+        let new = book.import(&theirs).unwrap();
+        assert_eq!((new, book.progress.won(Side::Human), book.progress.won(Side::Orc)), ([3, 0], 4, 3));
+        assert_eq!(book.progress.tries(m(Side::Human, 1)), Tries { won: 2, lost: 1 });
+        assert_eq!(book.progress.next(Side::Human), Some(m(Side::Human, 5)));
+        assert_eq!(imported(new, &book.progress), "Brought in 3 missions from Warcraft I. Won now: Human 4 of 12, Orc 3 of 12.");
+        // it is kept, with the file from before beside it, and Warcraft I's is as it was
+        assert_eq!(Book::open(&ours).unwrap().progress, book.progress);
+        assert_eq!(Progress::parse(&fs::read_to_string(ours.join(FILE_IMPORT)).unwrap()), Some(before.clone()));
+        assert_eq!(fs::read(theirs.join(W1_FILE)).unwrap(), there);
+        // a second time there is nothing new, and the copy stays
+        assert_eq!(book.import(&theirs), Ok([0, 0]));
+        assert_eq!(Progress::parse(&fs::read_to_string(ours.join(FILE_IMPORT)).unwrap()), Some(before));
+        // after a reset it can be brought in again
+        book.reset().unwrap();
+        assert_eq!(book.import(&theirs), Ok([4, 1]));
+        fs::write(theirs.join(W1_FILE), "something else").unwrap();
+        let kept = book.progress.clone();
+        assert!(book.import(&theirs).is_err() && book.progress == kept);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

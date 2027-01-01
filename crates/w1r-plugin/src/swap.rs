@@ -585,6 +585,8 @@ static LAST_TERRAIN: Mutex<Option<String>> = Mutex::new(None);
 static TERRAIN_MAP: Mutex<Option<String>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// A match on one of the port's maps is loading or played, in single player, with the plugin on.
+static PORT_MATCH: AtomicBool = AtomicBool::new(false);
 /// The kind of map whose terrain is being handed over: 0 none, 1 outdoor, 2 dungeon.
 static TERRAIN: AtomicU8 = AtomicU8::new(0);
 /// The terrain was decided since a map last began to load.
@@ -662,6 +664,26 @@ pub fn wanted() -> bool {
 /// Whether the sheets of units are being handed over for the map that is loaded or loading.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::Acquire)
+}
+
+/// Whether a match on one of the port's maps is loading or played, in single player: that is
+/// where Warcraft I's sounds and names are (since 0.13.0). They need no built sheets.
+pub fn port_match() -> bool {
+    PORT_MATCH.load(Ordering::Acquire)
+}
+
+/// Whether this is a map of the port's with the switch on, in single player; a saved game's as well.
+pub fn ours_to_rule(map: Option<&str>) -> bool {
+    decision(ENABLED.load(Ordering::Acquire), Ok(&[]), map, false, networked_now()).0
+}
+
+pub fn single_player() -> bool {
+    networked_now() == Some(false)
+}
+
+/// No match is played any more.
+pub fn match_ends() {
+    PORT_MATCH.store(false, Ordering::Release);
 }
 
 /// The kind of map whose terrain is being handed over, if any.
@@ -756,6 +778,8 @@ pub fn map_begins(map: Option<&[u8]>, saved_game: bool) -> String {
     };
     let (yes, line) = decision(ENABLED.load(Ordering::Acquire), ready, map.as_deref(), saved_game, networked);
     ACTIVE.store(yes, Ordering::Release);
+    // the same questions, but for what is built
+    PORT_MATCH.store(decision(ENABLED.load(Ordering::Acquire), Ok(&[]), map.as_deref(), saved_game, networked).0, Ordering::Release);
     if !counted {
         afresh();
     }

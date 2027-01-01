@@ -191,11 +191,41 @@ fn ours(path: *const c_char, picture: bool) -> Option<crate::swap::Ours> {
 /// Writes down that a request was handed a built file, and counts how it went.
 fn handed(place: Place, ours: crate::swap::Ours, taken: bool) {
     quietly(|| ours.went(taken));
+    noted(place, taken);
+}
+
+/// Writes down that a request was handed another file.
+fn noted(place: Place, taken: bool) {
     quietly(|| {
         if let Some(r) = record().as_mut() {
             r.handed(place, taken);
         }
     });
+}
+
+/// Whether a path of the game's ends in `end` (lower case), whatever its own case: a cheap first
+/// look, so that the hook on the game's file opening does nothing more for any other file.
+///
+/// # Safety
+///
+/// `path` is null or points at a string that ends in a zero byte.
+unsafe fn ends_like(path: *const c_char, end: &[u8]) -> bool {
+    if path.is_null() {
+        return false;
+    }
+    let mut length = 0;
+    while length < MOST_PATH && unsafe { *path.add(length) } != 0 {
+        length += 1;
+    }
+    length >= end.len() && (0..end.len()).all(|i| (unsafe { *path.add(length - end.len() + i) } as u8).eq_ignore_ascii_case(&end[i]))
+}
+
+/// Warcraft I's sound in place of one the game asks for, on the port's maps (since 0.13.0).
+fn sound(path: *const c_char) -> Option<std::ffi::CString> {
+    if !crate::swap::port_match() || !unsafe { ends_like(path, b".wav") } {
+        return None;
+    }
+    quietly(|| crate::hearing::file(&crate::swap::normal(&unsafe { c_bytes(path) }))).flatten()
 }
 
 fn answer(place: Place, found: bool, size: Option<u32>) {
@@ -215,30 +245,12 @@ pub fn mark(text: &str) {
     });
 }
 
-/// Whether a path of the game's ends in `_wall.bin`, whatever its case: a cheap first look, so
-/// that the hook on the game's file opening does nothing more for any other file.
-///
-/// # Safety
-///
-/// `path` is null or points at a string that ends in a zero byte.
-unsafe fn ends_like_wall_table(path: *const c_char) -> bool {
-    const END: &[u8] = b"_wall.bin";
-    if path.is_null() {
-        return false;
-    }
-    let mut length = 0;
-    while length < MOST_PATH && unsafe { *path.add(length) } != 0 {
-        length += 1;
-    }
-    length >= END.len() && (0..END.len()).all(|i| (unsafe { *path.add(length - END.len() + i) } as u8).eq_ignore_ascii_case(&END[i]))
-}
-
 /// Since 0.4.0: a tileset's wall table is the first of its files the game asks for when a match
 /// is about to load, before the map begins to load (`GameMapInit`). The game holds the map's
 /// path by then, so this is where the terrain is decided (`swap::terrain_begins`): the three
 /// tables must already be the right ones.
 fn terrain_begins(path: *const c_char) {
-    if !unsafe { ends_like_wall_table(path) } || !crate::swap::wanted() {
+    if !unsafe { ends_like(path, b"_wall.bin") } || !crate::swap::wanted() {
         return;
     }
     quietly(|| {
@@ -263,6 +275,17 @@ unsafe extern "system" fn open_hook(archive: *mut c_void, path: *const c_char, f
     terrain_begins(path);
     let place = ask(Routine::Open, path, flags);
     let next = unsafe { core::mem::transmute::<*mut c_void, OpenFn>(next) };
+    if let Some(sound) = sound(path) {
+        // as below: should the game not take it, it gets its own after all
+        let answered = unsafe { next(archive, sound.as_ptr(), flags, handle_out) };
+        let taken = answered & 0xFF != 0;
+        crate::hearing::went(taken);
+        noted(place, taken);
+        if taken {
+            answer(place, true, None);
+            return answered;
+        }
+    }
     if let Some(ours) = ours(path, false) {
         // the built file by its whole path, which the game's routine takes as it is; should
         // the game not take it, it gets its own file after all
@@ -318,6 +341,10 @@ unsafe extern "C" fn map_init_hook(saved_game: i32) -> i32 {
         // to the start of a match, where the rest is said (the plugin's own file, no loader call)
         if crate::journal::on() {
             crate::journal::note(crate::journal::Area::Match, &format!("a map begins to load: {units}; {}", crate::memory::now()));
+        }
+        let path = map.as_deref().map(crate::record::path_text);
+        if let Some(line) = crate::enemy::map_begins(path.as_deref(), saved_game != 0, crate::swap::ours_to_rule(path.as_deref()), crate::swap::single_player()) {
+            crate::journal::note(crate::journal::Area::Match, &line);
         }
         if !watching() {
             return;

@@ -5,7 +5,8 @@ carry, and since 2026-12-02 also where the game is to be handed Warcraft I's fil
 the port's maps loads.
 
 **Since version 0.6.0 it changes a rule**: on the port's maps in single player a match is won and
-lost by Warcraft I's goals (see "Warcraft I's goals" below).
+lost by Warcraft I's goals (see "Warcraft I's goals" below). **Since 0.17.0 the computer plays there as
+Warcraft I's does** (see "Warcraft I's computer player").
 
 **Since version 0.3.0 it changes what the game draws** (0.3.1 made that safe
 for the game's memory, see "Memory" below; 0.4.0 added the terrain; this is 0.4.1, which mends
@@ -327,9 +328,49 @@ alone: no such rule was found in Warcraft I's check.
 The match's file gets a line when the plugin begins to judge, when a building falls or somebody
 reaches an exit, and at the end: `goals: WON by Warcraft I's rules: ...` with all the counts.
 
+### Warcraft I's computer player (since 0.17.0)
+
+**It runs in the game** (2027-01-01, Human 2 and Human 3, by the logs); missions with churches or towers are
+not tried yet. On the port's maps in single player, in the campaign and in a Custom
+Scenario alike, the computer's sides play by Warcraft I's own table for that mission: what they train and
+how often, how many workers they keep, which buildings they put back, when a group sets out, how big
+it is and by which route. What Warcraft I does and where it was read is in
+`docs/w1r-port-computer-player.md`; the table is in the map's data file (the `plan` line, so files made
+before 2026-12-31 have none and the game's own computer plays there, which the log says).
+
+**Which maps.** The 24 missions each have a table of their own. Warcraft I's custom maps for one player all
+share one, without routes: there new men go straight for the player's centre. Its 21 maps for two people are left
+to Warcraft II's computer, because Warcraft I's only keeps what it has and never begins a town. So are the
+fan levels, whose table the converter does not read yet.
+
+**How.** The sides stay computer sides to the game. Before each step of the match the plugin sets a few
+of the game's own fields for those sides, so that its computer forms no groups, trains, builds and
+repairs nothing for them. Then the plugin's own part (`mind.rs`) looks at the map once every three steps
+and gives its orders through the same routines the game's computer uses (`enemy.rs`): prices are paid,
+food is needed, and a building needs its clear ground. For a building that is never begun because its
+worker died the plugin gives the price back.
+
+**Three hooks:** `UnitsUpdate`, `AiPassB` and `AiLaunchGroup`. On every other map, in multiplayer and with
+the switch off they pass everything on untouched. The plugin takes the sides only in builds 1.0.2.3110 and
+1.0.2.3117, whose code it checks first; in any other the game's own computer plays.
+
+**On the card** there are two boxes. "Warcraft I's computer player on its maps" is on at first. "Test: that
+computer player gives no orders" is off: with it the sides only hold still, apart from their workers.
+
+**Differences from Warcraft I that are known:**
+
+- No spells are cast and no upgrades are bought by the computer yet.
+- Who notices an enemy, and from how far, goes by Warcraft II's rules.
+- A worker who brings something in may be sent for the other goods by the game; the plugin sends him back.
+- A church trains Clerics and a tower Conjurers, and a Knight needs no stables, as in Warcraft I.
+- A saved game is taken up anew from what stands on the map: lost things are still put back, but the
+  attack groups begin small again.
+
+Smarter AI hooks the same routines. The two were not tried together; use one of them.
+
 ### The campaigns (since 0.7.0)
 
-**Not seen in the game yet.** The plugin keeps the order of Warcraft I's two campaigns and what has
+The plugin keeps the order of Warcraft I's two campaigns and what has
 been won of them. The missions are the maps `W1 human01` to `W1 human12` and `W1 orc01` to `W1 orc12`,
 in that order. On the plugin's card in the plugin manager there is a button for each side ("Human
 campaign: 3 of 12 won (show)") that opens its twelve missions:
@@ -338,15 +379,24 @@ campaign: 3 of 12 won (show)") that opens its twelve missions:
     4. NEXT: map "W1 human04" (lost 1)
     5. locked (win 4 first)
 
-- A match counts when the plugin itself judged it (above). A saved game, a match on Warcraft II's
+- **Only missions started from Main Menu > Campaign count (since 0.16.0, not seen in the game yet).**
+  A mission map started from Custom Scenario is free play: it changes no progress, won or lost, and the
+  briefing over the map says so. It is still played as the mission, with its goals, its units' values
+  and its computer players as the map has them, whatever is chosen on that screen. To play such
+  a map as an ordinary match, turn "Warcraft I Rules" off.
+- Such a match counts when the plugin itself judged it (above). A saved game, a match on Warcraft II's
   rules and one ended by the game's cheat for winning or losing do not count.
 - **The missions are locked, as Warcraft II's own campaigns are (since 0.9.0).** Each side has a count
   of missions won. The one after it is open; the later ones are locked until it is won. A won
   mission can be played again.
 - **What the lock cannot do:** the maps are in the game's list of custom scenarios, which a plugin
-  cannot lock, so a locked map still starts there. The plugin then says over the map which mission
-  must be won first, and the match does not count, won or lost.
+  cannot lock, so a locked map still starts there, as free play.
 - Warcraft II's own campaigns and its file of their progress are not touched.
+- **"Import Warcraft I progress"** (since 0.15.0, not seen in the game yet) counts the missions as won that
+  Warcraft I Remastered has as done. It reads that game's `GlobalSave.json` in `Saved Games\WarcraftRemastered`
+  and never writes to it. It only adds victories; what is won here stays. How often a mission was tried
+  there is not known, so each counts as won once. The file from before is kept as
+  `campaign-before-import.txt`.
 - **"Reset campaign progress"** starts both sides over. It asks first.
 
 It is kept in `campaign.txt` in the plugin's data folder (`w2r\plugins\w1r-port\data`). A reset puts
@@ -357,27 +407,64 @@ There are no cutscenes. The briefings came with 0.8.0, and the main menu's way i
 
 ### Main Menu > Campaign (since 0.11.0)
 
-**Not seen in the game yet.** The Campaign button first asks: Warcraft I or Warcraft II.
+The Campaign button first asks: Warcraft I or Warcraft II.
 
-- **Warcraft II** opens the game's own campaign screen, as it always was.
+- **Warcraft II** opens the game's own campaign screen. Since 0.18.0 its Previous button goes back to
+  this choice and not to the main menu; the rest is as it always was.
 - **Warcraft I** opens the port's: Orc Campaign or Human Campaign, then that side's twelve missions
-  (won, next, or locked, and locked ones cannot be pressed), then the mission's briefing with Start.
-- Previous goes back one screen, and from the first one to the main menu.
+  (locked ones cannot be pressed), then the mission's briefing with Continue, which starts the match.
+- Back goes back one screen, and from the first one to the main menu.
 
-A mission starts as a custom scenario does, with everything as the map has it, and is won, lost and
-counted like one started by hand. The plugin goes through the game's own custom scenario screen for
+**The screens look and act as Warcraft I's own menus** (since 0.14.0, not seen in the game yet). What the
+mouse is on lights up, and its words turn gold. Each side's emblem and each game's name can be pressed as its
+button can, and lights up with it. The missions are a list with a bar: ten are shown, and the arrows, the
+mouse's wheel, dragging the bar's thumb or a press beside it move it. A press on a mission
+picks it: its name turns gold, and its land and objectives are shown beside the list. At first the mission
+that is next is picked. Start Game opens its briefing.
+
+A mission starts as a custom scenario does, with everything as the map has it, and is won and
+lost like one started by hand. The plugin goes through the game's own custom scenario screen for
 that, which may be seen for a moment. Warcraft II's campaigns, their places and `GlobalSave.json` have
 no part in it. After a match the game goes back to its main menu.
 
 The port's maps must be in the game's `Maps` folder or in a folder in it; otherwise the briefing says
-so and Start is grey. It is under the switch "Warcraft I Rules". Where a part of the game is not as the
+so and Continue is grey. It is under the switch "Warcraft I Rules". Where a part of the game is not as the
 plugin knows it, the Campaign button stays the game's own and the log says why (`menu: ...`).
 
-The screens have the game's parchment and buttons, and no drawings or Warcraft I logo yet.
+**Warcraft I's pictures** (since 0.13.0): its blue ground, buttons and frames, the
+logos, the sides' emblems, the missions' lands, and the war rooms behind the
+briefings. The missions have their places' names. The pictures are read from the player's own Warcraft I
+Remastered while the main menu is up, and Warcraft II's logo from the game's own files; nothing is
+copied or changed. Until they are read, or where one cannot be had, the screens are the plain ones on the
+game's parchment. The log says what was read (`menu pictures: ...`) and which screen is up
+(`menu: shows ...`). The textures stay for as long as the game runs: about 57 MB, and 2 MB more for each
+land that is shown. What the moving room of the briefing (0.18.0) takes beside that is not measured yet.
+
+### Sounds and names (since 0.13.0)
+
+On the port's maps in single player, with or without built pictures (by the logs the game takes them; not
+each was listened to):
+
+- **Sounds**: where the game opens one of its sounds, it is given Warcraft I's file for it: the voices, the
+  weapons, chopping, building and the buildings. The game opens its sounds anew for every match, so
+  Warcraft II's own matches keep theirs. Farms, lumber mills and gold mines have no sound in
+  Warcraft I; the player chooses between Warcraft II's (the default) and none.
+- **Names**: units, buildings and their buttons are called as in Warcraft I, in the language the game
+  runs in. Units that share a place in Warcraft II share a name.
+- **Briefings aloud**: the briefing before a mission is read by Warcraft I's own voice. Windows plays it and not
+  the game, so the game's volumes do not count for it.
+
+Not in it: Warcraft I's music, which is in a form the game does not take.
+
+Each of these, and the pictures of the menu, has a box on the plugin's card: "Warcraft I's pictures in its
+menu", "Read Warcraft I's briefings aloud", "Warcraft I's sounds on its maps", "Farms, lumber mills and gold
+mines keep Warcraft II's sounds" and "Warcraft I's names of units and buttons on its maps". All are on at first. They take
+effect at once, sounds with the next match. `quiet.wav` in the plugin's `data` folder is written only where
+those three buildings are to be silent.
 
 ### The briefings (since 0.8.0)
 
-**Not seen in the game yet.** Before a mission the player can read Warcraft I's briefing: the place's
+Before a mission the player can read Warcraft I's briefing: the place's
 name, the story and the goals. **The texts are not in the plugin.** It reads them, when they are to be
 shown, from the player's own Warcraft I Remastered (`x86\Data\strings\<language>.json`), in the
 language Warcraft II runs in, or in English where that cannot be told. Nothing of them is copied,
@@ -389,12 +476,20 @@ kept or written to a log.
 - **On the plugin's card**, under an opened campaign: "Briefing of human04 (show)" for the mission
   that is next. This one can be read in peace, before the match.
 - **Before the match** (since 0.11.0), when the mission is started from the main menu. It is then not
-  put over the map again; the keys still open it.
+  put over the map again; the keys still open it. **Since 0.18.0 it looks as in Warcraft I**:
+  the place's name at the top of the frame, and the story rising from below until it rests under the
+  name, which takes about 50 seconds. Continue can be pressed at any time. As in Warcraft I the goals are not on
+  this screen: they are beside the mission list before it, and in the match. Back, at the
+  bottom left, goes to the mission list; Warcraft I has no such button here.
+- **The room behind it moves** (since 0.18.3, seen in the game 2027-01-01): it is Warcraft I's own film (`x86\movies\human_briefing.webm`,
+  `orc_briefing.webm`), played from the player's Warcraft I folder by Warcraft II's own film player. Where that
+  cannot be done the room is a still picture, and the log says why (`briefing: the room is a still picture: ...`).
+  Without Warcraft I's pictures the screen is the plain one, with the goals and a way back.
 - A saved game does not put it up by itself. Nor does a match where the loader gave neither key:
   then it is on the card only.
 - Without Warcraft I on the computer the card says so, and nothing else changes.
 
-Not in it: the spoken briefing, the moving picture behind it, and the pages after a mission.
+Since 0.13.0 the one before the match is read aloud. Not in it: the pages after a mission.
 
 ## The file watcher ("Watch File Reads", off by default)
 

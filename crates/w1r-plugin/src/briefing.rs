@@ -9,7 +9,7 @@
 //! a minute is over, and on the plugin's card for the mission that is next. The loader has no
 //! screen a plugin could put up before a match, so the game goes on while the briefing is read.
 
-use crate::campaign::{self, Mission};
+use crate::campaign::Mission;
 use core::ffi::{c_char, c_void, CStr};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,11 +27,11 @@ pub struct Briefing {
 
 type Strings = BTreeMap<String, String>;
 
-/// The missions' texts in one of Warcraft I's files of strings.
+/// The missions' texts, and the names of units and buttons, in one of Warcraft I's files of strings.
 fn strings(bytes: &[u8]) -> Option<Strings> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let value = json::parse(bytes).ok()?;
-    let wanted = |key: &str| key.starts_with("human_") || key.starts_with("orc_");
+    let wanted = |key: &str| ["human_", "orc_", "unit_", "tooltip_", "global_back", "global_continue"].iter().any(|start| key.starts_with(start));
     Some(value.as_object()?.iter().filter(|(key, _)| wanted(key)).filter_map(|(key, value)| Some((key.clone(), clean(value.as_str()?)))).collect())
 }
 
@@ -148,14 +148,25 @@ fn language(h: &W2rHost) -> Option<String> {
 /// Warcraft I's texts once they are read, or why there are none. Looked for once in a run.
 static TEXTS: Mutex<Option<Result<Strings, &'static str>>> = Mutex::new(None);
 
-pub fn of(h: &W2rHost, m: Mission) -> Result<Briefing, &'static str> {
+/// A mission's briefing in English, without the game: for a test that draws the screens.
+#[cfg(test)]
+pub fn usual(m: Mission) -> Option<Briefing> {
+    Briefing::of(&strings(&std::fs::read(w1_strings()?.join(format!("{USUAL_LANGUAGE}.json"))).ok()?)?, m)
+}
+
+/// Does something with Warcraft I's texts, or answers why there are none.
+pub fn with_texts<T>(h: &W2rHost, work: impl FnOnce(&BTreeMap<String, String>) -> T) -> Result<T, &'static str> {
     let mut held = TEXTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let texts = held.get_or_insert_with(|| {
         let folder = w1_strings().ok_or("The briefings need Warcraft I Remastered on this computer.")?;
         let read = |language: &str| strings(&std::fs::read(folder.join(format!("{language}.json"))).ok()?);
         language(h).and_then(|l| read(&l)).or_else(|| read(USUAL_LANGUAGE)).ok_or("Warcraft I's texts could not be read.")
     });
-    texts.as_ref().map_err(|why| *why).and_then(|texts| Briefing::of(texts, m).ok_or("Warcraft I has no briefing for this mission."))
+    texts.as_ref().map(work).map_err(|why| *why)
+}
+
+pub fn of(h: &W2rHost, m: Mission) -> Result<Briefing, &'static str> {
+    with_texts(h, |texts| Briefing::of(texts, m))?.ok_or("Warcraft I has no briefing for this mission.")
 }
 
 // ---------------------------------------------------------------- over the map
@@ -190,7 +201,8 @@ impl Panel {
     }
 }
 
-static MISSION: Mutex<Option<Mission>> = Mutex::new(None);
+/// The mission that is played, and whether the match counts for the campaign.
+static MISSION: Mutex<Option<(Mission, bool)>> = Mutex::new(None);
 static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 /// The keys that open and shut it, if the loader gave them.
 static KEYS: Mutex<Option<&'static str>> = Mutex::new(None);
@@ -212,29 +224,29 @@ pub fn ask_for_keys(h: &W2rHost) -> String {
     }
 }
 
-/// A match begins, on this mission if it is one. `show`: put its briefing up.
-pub fn match_begins(h: &W2rHost, mission: Option<Mission>, show: bool) -> Option<String> {
-    *lock(&MISSION) = mission;
+/// A match begins, on this mission if it is one. `show`: put its briefing up. `counts`: for the campaign.
+pub fn match_begins(h: &W2rHost, mission: Option<Mission>, show: bool, counts: bool) -> Option<String> {
+    *lock(&MISSION) = mission.map(|m| (m, counts));
     *lock(&SHOWN) = None;
     // never without a way to shut it: the game goes on behind it
     let mission = mission.filter(|_| show && lock(&KEYS).is_some())?;
-    Some(match open(h, mission) {
+    Some(match open(h, mission, counts) {
         Ok(()) => format!("briefing: put up for {}", mission.name()),
         Err(why) => format!("briefing: none for {}: {why}", mission.name()),
     })
 }
 
-/// What is put up in the briefing's place on a locked mission.
-fn locked(mission: Mission, first: Mission) -> Briefing {
-    let text = format!("Win {} first: map \"{}\". This match can be played, but it does not count for the campaign.", first.name(), first.map());
-    Briefing { title: format!("{} is locked", mission.name()), text, goals: vec![] }
+const DOES_NOT_COUNT: &str = "(Custom Scenario: this match does not change your campaign progress.)";
+
+/// The briefing of a match that does not count, which says so first, also where there is no briefing.
+fn not_counted(mission: Mission, briefing: Option<Briefing>) -> Briefing {
+    let b = briefing.unwrap_or_else(|| Briefing { title: mission.name(), text: String::new(), goals: vec![] });
+    Briefing { text: format!("{DOES_NOT_COUNT} {}", b.text).trim_end().to_string(), ..b }
 }
 
-fn open(h: &W2rHost, mission: Mission) -> Result<(), &'static str> {
-    let briefing = match campaign::locked_behind(mission) {
-        Some(first) => locked(mission, first),
-        None => of(h, mission)?,
-    };
+fn open(h: &W2rHost, mission: Mission, counts: bool) -> Result<(), &'static str> {
+    let briefing = of(h, mission);
+    let briefing = if counts { briefing? } else { not_counted(mission, briefing.ok()) };
     *lock(&SHOWN) = Some(Shown { briefing, since: None, lines: None });
     Ok(())
 }
@@ -242,8 +254,9 @@ fn open(h: &W2rHost, mission: Mission) -> Result<(), &'static str> {
 /// The keys were pressed.
 pub fn turn(h: &W2rHost) {
     if lock(&SHOWN).take().is_none() {
-        if let Some(mission) = *lock(&MISSION) {
-            let _ = open(h, mission);
+        let played = *lock(&MISSION);
+        if let Some((mission, counts)) = played {
+            let _ = open(h, mission, counts);
         }
     }
 }

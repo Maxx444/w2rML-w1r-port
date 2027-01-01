@@ -309,7 +309,7 @@ version = "0.0.1"
 
 [[package]]
 name = "w1r-plugin"
-version = "0.12.0"
+version = "0.18.3"
 dependencies = [
  "png",
  "w1-formats",

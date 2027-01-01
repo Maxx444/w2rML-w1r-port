@@ -73,19 +73,34 @@
 //!
 //! **0.6.0 is the first that changes a rule** (`goals.rs`): on the port's maps in single player a
 //! match is won and lost by Warcraft I's rules, where the map's data file (`.w1r`) is beside it.
+//!
+//! **0.13.0 brings Warcraft I's own pictures to the port's menu screens** (`art.rs`), its sounds and its
+//! names of units and buttons to the port's maps (`hearing.rs`, `naming.rs`), and reads a briefing
+//! aloud. All are read from the player's own Warcraft I Remastered while the game runs, no file of
+//! either game's is changed, and each has a switch on the plugin's card. 0.14.0 lays the menu screens
+//! out after Warcraft I's own, and lights up what the mouse is on.
 
+pub mod art;
 pub mod briefing;
 pub mod campaign;
+pub mod enemy;
 pub mod goals;
+pub mod hearing;
 pub mod journal;
 pub mod loadscreen;
 pub mod logic;
 pub mod memory;
 pub mod menu;
+#[cfg(target_arch = "x86")]
+mod room;
+pub mod mind;
 pub mod mission_log;
+pub mod names;
+pub mod naming;
 pub mod objectives;
 pub mod reads;
 pub mod record;
+pub mod sounds;
 pub mod swap;
 
 use core::ffi::c_void;
@@ -115,6 +130,22 @@ const WATCH_READS: &str = "watch_reads";
 const DEBUG_LOG: &str = "debug_log";
 /// The switch of `mission_log`, on the plugin's card only, as the debug log's is.
 const LOG_MATCH_END: &str = "log_match_end";
+/// What of Warcraft I's is shown and heard besides units and terrain, each with its box on the
+/// plugin's card only, as the debug log's: key, label. All are on at first.
+const DRESS: [(&str, &str); 5] = [
+    ("menu_pictures", "Warcraft I's pictures in its menu"),
+    ("briefings_aloud", "Read Warcraft I's briefings aloud"),
+    ("w1_sounds", "Warcraft I's sounds on its maps"),
+    // Warcraft I has none for these three (Maxx444, 2026-12-30: the player decides)
+    ("w2_farm_mill_mine", "Farms, lumber mills and gold mines keep Warcraft II's sounds"),
+    ("w1_names", "Warcraft I's names of units and buttons on its maps"),
+];
+/// Warcraft I's computer player: key, label, and whether it is on at first. On the card only as well.
+const COMPUTER: [(&str, &str, bool); 2] = [
+    ("w1_computer", "Warcraft I's computer player on its maps", true),
+    ("w1_computer_still", "Test: that computer player gives no orders", false),
+];
+const DRESS_HINT: &str = "These need Warcraft I Remastered on this computer. Nothing of it is copied or changed.";
 
 /// The rows on the plugin's card. The loader takes 128 bytes a text at most.
 const DEBUG_BOX: &str = "Debug Log";
@@ -133,8 +164,9 @@ const CLEAN_ASKS_FOR: Duration = Duration::from_secs(30);
 const CLEAN_ANSWER_AFTER: Duration = Duration::from_millis(600);
 
 /// The campaigns' rows on the card.
+const IMPORT_BUTTON: &str = "Import Warcraft I progress";
 const RESET_BUTTON: &str = "Reset campaign progress";
-const RESET_QUESTION: &str = "Start both campaigns over? Every mission counts as not won again.";
+const RESET_QUESTION: &str = "Are you sure? Both campaigns start over, and every mission counts as not won again.";
 const RESET_NO: &str = "No, keep my progress";
 const RESET_YES: &str = "Yes, reset it";
 const RESET_NONE: &str = "No mission has been won or lost yet.";
@@ -667,6 +699,9 @@ fn built_units() -> Result<swap::Table, String> {
 /// nothing down, so it does not watch either) and the handing over of built sheets of units
 /// ("Warcraft I Rules" on, and sheets built). Looks afresh at what is built each time.
 fn set_hooks(h: &W2rHost) {
+    // sounds and names go by which map is loading, whether pictures are built or not
+    let hear = hearing::wanted() || naming::on();
+    let plays = set_enemy(h);
     let watch = setting(h, WATCH_READS, false) && journal::on();
     let enabled = setting(h, ENABLED, true);
     let networked_at = address(h, NETWORKED).unwrap_or(0);
@@ -685,7 +720,7 @@ fn set_hooks(h: &W2rHost) {
         note(Area::Plugin, &spelling.line());
     }
     reads::set_spelling(spelling);
-    if (watch || swap::wanted()) && !reads::hooked() {
+    if (watch || hear || plays || swap::wanted()) && !reads::hooked() {
         for line in reads::hooks_in(h) {
             match line {
                 Ok(line) => note(Area::Plugin, &line),
@@ -708,10 +743,21 @@ fn set_hooks(h: &W2rHost) {
             note(Area::Reads, "watching file reads: switched off");
         }
     }
-    if !(watch || swap::wanted()) && reads::hooked() {
+    if !(watch || hear || plays || swap::wanted()) && reads::hooked() {
         let removed = reads::hooks_out(h);
         note(Area::Plugin, &format!("hooks: {removed} taken out (nothing needs them)"));
     }
+}
+
+/// Warcraft I's computer player, as its boxes on the card say. Whether it needs to hear of each map that loads.
+fn set_enemy(h: &W2rHost) -> bool {
+    let [plays, still] = COMPUTER.map(|(key, _, default)| setting(h, key, default));
+    match enemy::set(h, setting(h, ENABLED, true) && plays, still) {
+        Some(Ok(line)) => note(Area::Plugin, &line),
+        Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
+        None => {}
+    }
+    enemy::wanted()
 }
 
 /// Counts the match for the campaign once the plugin has judged it. Not done in the check itself,
@@ -740,6 +786,40 @@ fn set_goals(h: &W2rHost) {
         Some(Ok(line)) => note(Area::Plugin, &line),
         Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
         None => {}
+    }
+}
+
+/// Warcraft I's pictures in the menu, its sounds and its names, as their boxes on the card say, all
+/// of them under the switch "Warcraft I Rules". Before `set_hooks`, which goes by it.
+fn set_dress(h: &W2rHost) {
+    let on = setting(h, ENABLED, true);
+    let [pictures, aloud, sounds, keep, names] = DRESS.map(|(key, _)| setting(h, key, true));
+    art::set(on && pictures);
+    hearing::set_aloud(on && aloud);
+    note(Area::Plugin, &hearing::set(on && sounds, if keep { sounds::NoWarcraftISound::KeepWarcraftII } else { sounds::NoWarcraftISound::Quiet }));
+    match naming::set(h, on && names) {
+        Some(Ok(line)) => note(Area::Plugin, &line),
+        Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
+        None => {}
+    }
+}
+
+/// Their boxes on the card.
+fn dress_rows(h: &W2rHost, ui: &W2rUi) {
+    let mut changed = false;
+    for (key, label, default) in COMPUTER.into_iter().chain(DRESS.map(|(key, label)| (key, label, true))) {
+        let mut value = i32::from(setting(h, key, default));
+        if unsafe { (ui.checkbox)(ui.ctx, s(label), &mut value) } == 1 {
+            changed = true;
+            if unsafe { (h.settings_set_i64)(h.token, s(key), i64::from(value != 0)) } != W2R_OK {
+                log(h, W2R_LOG_WARN, &format!("the switch '{key}' could not be stored"));
+            }
+        }
+    }
+    unsafe { (ui.label)(ui.ctx, s(DRESS_HINT)) };
+    if changed {
+        set_dress(h);
+        set_hooks(h);
     }
 }
 
@@ -801,6 +881,7 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
         Err(reason) => log(h, W2R_LOG_WARN, &format!("{loaded}; it has no debug log ({reason})")),
     }
     // last, so that a game start with the hooks in has everything else in place first
+    set_dress(h);
     set_hooks(h);
     set_mission_log(h);
     set_goals(h);
@@ -813,6 +894,9 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
     match e.id {
         W2R_EVT_MATCH_START => {
             let seen = look(h);
+            if let Some(line) = naming::ready(h) {
+                note(Area::Plugin, &line);
+            }
             // the match gets a file of its own; the launch's log only says which
             match journal::match_begin(seen.map.as_deref().unwrap_or("")) {
                 Some(file) => note(Area::Match, &format!("{}; its data is in {file}", seen.line())),
@@ -843,16 +927,17 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
                 match_note(Area::Match, &memory);
             }
             count_mission(h);
-            if let Some(line) = campaign::match_begins(seen.map.as_deref().filter(|_| seen.would_act())) {
+            let mission = seen.map.as_deref().filter(|_| seen.would_act()).and_then(campaign::Mission::of_map);
+            let counts = menu::from_menu(mission);
+            if let Some(line) = campaign::match_begins(mission, counts) {
                 note(Area::Match, &line);
             }
             if let Some(line) = goals::match_begins(h, seen.would_act(), seen.map.as_deref()) {
                 note(Area::Match, &format!("goals: {line}"));
             }
-            let mission = seen.map.as_deref().filter(|_| seen.would_act()).and_then(campaign::Mission::of_map);
             // not for a saved game, which the plugin does not judge: its briefing is long read; nor
             // where it was read in the menu just now
-            if let Some(line) = briefing::match_begins(h, mission, !menu::started_here(mission) && goals::judges()) {
+            if let Some(line) = briefing::match_begins(h, mission, !menu::started_here(mission) && goals::judges(), counts) {
                 note(Area::Match, &line);
             }
             mission_log::match_begins(h, seen.w1_map() && seen.networked == Some(false));
@@ -867,8 +952,13 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
         W2R_EVT_MATCH_END => {
             count_mission(h);
             mission_log::match_ends(h);
+            enemy::match_ends();
             goals::match_ends();
             briefing::match_ends();
+            for line in [hearing::match_ends(), naming::match_ends()].into_iter().flatten() {
+                note(Area::Match, &line);
+                match_note(Area::Match, &line);
+            }
             match_note(Area::Match, "match end (the next map that loads is decided afresh)");
             journal::match_end();
             note(Area::Match, &if journal::on() { format!("match end; {}", memory::now()) } else { "match end".to_string() });
@@ -882,6 +972,7 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
             }
         }
         W2R_EVT_SETTINGS_CHANGED => {
+            set_dress(h);
             set_hooks(h);
             set_mission_log(h);
             set_goals(h);
@@ -935,6 +1026,7 @@ unsafe extern "C" fn on_ui(ui: *const W2rUi) {
     unsafe { (ui.label)(ui.ctx, s(MATCH_END_HINT)) };
     // after both switches: this one needs the debug log's
     set_mission_log(h);
+    dress_rows(h, ui);
     campaign_rows(h, ui);
     clean_up_rows(ui);
 }
@@ -960,8 +1052,8 @@ fn next_briefing(h: &W2rHost, ui: &W2rUi, next: campaign::Mission) {
     }
 }
 
-/// The campaigns on the plugin's card: a button for each side that opens its missions, and the
-/// reset, which asks first in the same way as the clean-up below.
+/// The campaigns on the plugin's card: a button for each side that opens its missions, one that brings in
+/// what was won in Warcraft I Remastered (it only adds, so it does not ask), and the reset, which asks first in the same way as the clean-up below.
 fn campaign_rows(h: &W2rHost, ui: &W2rUi) {
     let label = |text: &str| unsafe { (ui.label)(ui.ctx, s(text)) };
     let pressed = |text: &str| unsafe { (ui.button)(ui.ctx, s(text)) } == 1;
@@ -997,6 +1089,7 @@ fn campaign_rows(h: &W2rHost, ui: &W2rUi) {
                 Some(Reset::Said(match campaign::reset() {
                     Ok(()) => {
                         note(Area::Plugin, "campaign: the progress was reset from the plugin's card");
+                        art::changed(); // the list of missions in the menu is laid out again
                         RESET_DONE.to_string()
                     }
                     Err(why) => campaign_trouble(&why),
@@ -1009,7 +1102,14 @@ fn campaign_rows(h: &W2rHost, ui: &W2rUi) {
             if let Reset::Said(text) = other {
                 label(text);
             }
-            pressed(RESET_BUTTON).then(|| if progress.is_empty() { Reset::Said(RESET_NONE.to_string()) } else { Reset::Asking(Instant::now()) })
+            let import = pressed(IMPORT_BUTTON).then(|| {
+                let said = campaign::import().unwrap_or_else(|why| campaign_trouble(&why));
+                note(Area::Plugin, &format!("campaign: import from Warcraft I: {said}"));
+                art::changed();
+                Reset::Said(said)
+            });
+            let reset = pressed(RESET_BUTTON).then(|| if progress.is_empty() { Reset::Said(RESET_NONE.to_string()) } else { Reset::Asking(Instant::now()) });
+            import.or(reset)
         }
     };
     if let Some(next) = next {
@@ -1064,6 +1164,10 @@ fn clean_up_rows(ui: &W2rUi) {
 unsafe extern "C" fn on_unload() {
     if let Some(h) = host() {
         menu::ends(h);
+        enemy::ends(h);
+        art::ends();
+        let _ = hearing::briefing(None);
+        let _ = naming::set(h, false);
         reads::watch(false);
         reads::hooks_out(h);
         let _ = mission_log::set(h, false);
@@ -1152,6 +1256,7 @@ mod tests {
             super::CLEAN_YES.to_string(),
             super::CLEAN_NONE.to_string(),
             super::CLEAN_KEPT.to_string(),
+            super::IMPORT_BUTTON.to_string(),
             super::RESET_BUTTON.to_string(),
             super::RESET_QUESTION.to_string(),
             super::RESET_NO.to_string(),
