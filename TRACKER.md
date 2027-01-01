@@ -1,6 +1,6 @@
 # Build tracker
 
-Where the Warcraft I port stands, as a checklist. Last updated 2026-12-30 (UTC).
+Where the Warcraft I port stands, as a checklist. Last updated 2027-01-01 (UTC).
 
 **Dates.** From 2026-11-30 on, every date written into this file is the UTC date. Dates before
 that are the local date of whoever wrote the entry and were left as they are; for work done in
@@ -22,7 +22,7 @@ The 71 are 24 campaign missions, 42 custom maps, 4 demo levels and 1 test level.
 with several possible starts gives one map per start, which is how 71 levels make 187 maps.
 By tileset: 27 forest, 26 swamp, 18 dungeon. All 45 fan levels are forest.
 
-## Tested and not tested (2026-12-30, plugin 0.12.0)
+## Tested and not tested (2027-01-01, plugin 0.18.3 installed)
 
 On the test copy, single player, game build 1.0.2.3117. "Seen" is what Maxx444 saw or the match logs show.
 All tests and the lint check of the three crates pass; that says nothing of how it looks in the game.
@@ -32,16 +32,20 @@ All tests and the lint check of the three crates pass; that says nothing of how 
 | Campaign maps loaded with the plugin | Human 1, 2, 3, 4, 5, 9 and Orc 1, 2, 4. The other fifteen: not yet |
 | Victory by Warcraft I's rules | seen on Human 1 and Orc 1 (building), 0.6.0 |
 | Defeat by Warcraft I's rules | seen on Human 1, Human 4, Orc 1 and Orc 4, 0.6.1 |
-| Goals: destroy all won, leave one building (Orc 6), Lothar (Human 4), Garona (Orc 8), a dungeon's exit | **not tested** |
+| Goal: destroy all | won on Human 2 and twice on Human 3, 0.17.0 (2027-01-01, by the logs) |
+| Goals: leave one building (Orc 6), Lothar (Human 4), Garona (Orc 8), a dungeon's exit | **not tested** |
 | The objective lines' words | seen, 0.6.1 |
 | An objective turns green | **not tested**, 0.12.0 |
-| Campaign progress and lock | seen in part: Human 1 counted as won, Human 3 shown as locked, 0.10.0. Reset: **not tested** |
+| Campaign progress and lock | Human 1, 2 and 3 counted as won and Human 4 is next (by the logs, 2027-01-01); Human 3 was shown as locked before, 0.10.0. Reset: **not tested** |
 | The briefing over the map, Alt+B, other languages | **not confirmed** |
-| Warcraft I's loading picture | **not confirmed**, 0.10.0 |
-| Main Menu > Campaign > Warcraft I | **not confirmed**. The Campaign screen was opened three times with 0.12.0 and left again; no mission was started from it, and what it showed is not known |
-| Warcraft II's own campaigns after that change | **not tested** |
+| The briefing before a match as in Warcraft I: moving room, rising text, Continue, Back | **the room moves, seen by Maxx444**, 0.18.3 (2027-01-01); by the logs both rooms, 60 frames a second, and Back. Continue started Human 4 in 0.18.1, before the film played; with the film: **not tested**. How the text looks at its end: **not confirmed** |
+| Warcraft I's loading picture | seen in the logs, 2026-12-30. On 2026-12-31 the Mod Loader showed a special loading picture of its own, so the plugin left it, as it should |
+| Main Menu > Campaign > Warcraft I | works, 0.13.0 (2026-12-31): the first screen seen, all of them opened, Human 2 started from it and judged by Warcraft I's rules. The new look of 0.14.0: **not tested** |
+| Warcraft II's own campaigns after that change | the mission list opens and a mission starts, 0.18.0 (2027-01-01, by the logs) |
+| Previous on Warcraft II's campaign screen goes back to the choice of game | works, 0.18.0 (2027-01-01, by the logs) |
 | The maps with units moved off blocked ground (ten maps) and Orc 10 A and B | copied to the test copy, **not tested** |
-| Warcraft I's sounds, names, briefing speech, menu drawings | not built for single player |
+| Warcraft I's sounds, names, briefing speech, menu pictures | 0.13.0, by the logs of 2026-12-31: the game took 18 sounds in each match and refused none, 4 names were used, two briefings were read aloud, all pictures were read. The first menu screen was seen; how the rest looks and sounds: **not confirmed** |
+| Warcraft I's computer player | runs without faults on Human 2 and Human 3, 0.17.0 (2027-01-01, by the logs): trains, keeps its workers, sends growing groups by its routes, puts a lost farm back. The test box holds it still. How it feels to play against: **not confirmed**. Missions with churches, towers or casters, the other maps, saved games: **not tested** |
 | Anything of this in multiplayer | **not tested**; the plugin does nothing there |
 
 **Next up:** the play test of the rows above, then the list under "Do it now" just below.
@@ -627,7 +631,7 @@ What the decision changes, item by item:
 | Walking speed; one blow in five missing | no place in a map | by the plugin's balance module |
 | Sight | could go into a map, not carried | unchanged: a map can carry it |
 | The Warcraft I balance switch | parked | **un-parked 2026-11-30:** one module of the plugin with one switch, Warcraft I's numbers by default on a Warcraft I map; the spell, research, upgrade, speed and miss-rule numbers are its content |
-| How the computer plays; the attack routes | third and fourth jobs, planned as a plugin | the same plugin; their order is unchanged |
+| How the computer plays; the attack routes | third and fourth jobs, planned as a plugin | built in plugin 0.17.0, runs in the game (2027-01-01) |
 | The card picture of a new unit | on hold | possible; not looked at |
 | Unit art, sounds, terrain | on hold (files on disk in a test copy meanwhile) | unchanged: not the plugin's work |
 | A building's size in the game | on hold | unchanged; not looked at |
@@ -653,7 +657,7 @@ and taking the Keep and Castle step away. They are list F.
 
 - (Both of these go into the same plugin as list F when their turn comes.)
 - How the computer plays (keeps and rebuilds its starting force), and after it the Orc attack
-  routes: the third and fourth jobs, in their turn. Two pieces of them are converter work and
+  routes: the third and fourth jobs, in their turn (both built in plugin 0.17.0, 2027-01-01). Two pieces of them are converter work and
   need nothing from the loader (the list of what the computer starts with, and the route file,
   written beside each map); they can be brought forward on Maxx444's word.
 - (The Warcraft I balance switch is no longer parked: it is item 27 of list F.)
@@ -1309,6 +1313,122 @@ Maps:
               before the Victory screen. Best seen on `human01` and `orc01` (six farms, a barracks)
             - To be seen in the game: the green itself, whose shade was taken from a picture
             - Tests and lint pass. Kept in `out/plugin/built-0.12.0`, sha256 `9341c688...4bad33b6`
+          - [ ] **0.13.0: Warcraft I's pictures in the menu, its sounds, names and spoken briefings (asked for by
+            Maxx444, 2026-12-30). Built and installed 2026-12-30 (Maxx444: yes), not seen in the game yet.**
+            - Menu: ground, buttons, logos, emblems, lands and war rooms, read from Warcraft I's own files by
+              a thread of the plugin's; about 3 seconds in all, begun at the main menu. Drawn with the game's
+              own picture routine (0x1AF6A0 in 3110 and 3117, 0x1AEEE0 in 2818, checked before use), and the
+              buttons by giving the game's button style other pictures while the port's screens are drawn
+            - Sounds: given over when the game opens a file, on the port's maps in single player. The four
+              axe sounds are **chopping**: they are the same recordings as Warcraft II's `tree1`-`tree4`
+              (0.98 alike), so nothing is left to choose there, and the Troll's throw keeps its own. Most weapon and
+              building sounds are the same recordings in both games; what differs is above all the voices.
+              Sounds opened in the middle of a match are opened again in the next (file lists of 2026-12-29)
+            - Names: 134 of the game's texts. The log lists those a match asks for
+            - Speech: played by Windows, so the game's volumes do not count for it
+            - Each has a box on the plugin's card
+            - To be seen in the game: all of it, above all the menu (sizes, colours), whether the game plays
+              Warcraft I's sounds (8 bit, 11025 a second; four of its own are in that form), whether a hotkey is still
+              marked in a renamed button, and how full the memory is at a loading (about 45 MB of textures more)
+            - Not in it: Warcraft I's music (OGG)
+            - Tests and lint pass. Kept in `out/plugin/built-0.13.0`, sha256 `2dff8989...09c4360e`
+          - [ ] **0.14.0: the menu screens look and act as Warcraft I's own (asked for by Maxx444 with four
+            pictures, 2026-12-31). Built and installed 2026-12-31 (Maxx444: yes). Opened in the game the same day; Human 1 started from it.**
+            - What the mouse is on lights up: buttons with gold words, the sides' emblems, and on the first
+              screen the two games' names (darkened otherwise; Warcraft I has no such picture). An emblem or a name
+              also lights up with its button, and can be pressed
+            - Missions: the framed list with ten rows and a bar, and beside it the land and the objectives of
+              the one picked. Start Game leads to the briefing. Places measured on Maxx444's pictures
+            - How: each is one of the game's own buttons with other pictures in its style, and the game notes at
+              0x2098 of its drawing context whether the mouse is on the button drawn last. Checked in the programs
+              of 3117, 3110 and 2818
+            - To be seen in the game: the lighting up, presses on emblems and names, the bar and the wheel, the
+              frames' seams, and locked missions
+            - Dragging the bar's thumb came with 0.14.1
+            - Tests and lint pass. Kept in `out/plugin/built-0.14.0`, sha256 `18be1af9...c8d144fd`
+          - [ ] **0.14.1: the objectives in the list of missions, and dragging the bar (asked for by Maxx444,
+            2026-12-31). Built and installed 2026-12-31 (Maxx444: yes), not seen in the game yet.**
+            - The goals were not shown: the game leaves out a line that does not fit into its place whole, a line
+              is 81 high, and each goal had 75. So too on the briefing's screen, where a long story could also
+              lose its last lines. All have room now, for the longest text in each of Warcraft I's languages
+            - The bar's thumb can be dragged. The list moves a row at a time, the thumb with the mouse
+            - Tests and lint pass. Kept in `out/plugin/built-0.14.1`, sha256 `f7820580...f0e944e4`
+          - [ ] **0.15.0: a button on the plugin's card that brings in the progress of Warcraft I Remastered (Maxx444
+            chose the button over doing it at each start, 2026-12-31). Built, installed as part of 0.16.0, not seen in the game yet.**
+            - That game keeps a count of missions done for each side in `GlobalSave.json`. It is only read. The
+              import only adds victories, and keeps the port's file from before as `campaign-before-import.txt`
+            - Tests and lint pass. Kept in `out/plugin/built-0.15.0`, sha256 `539e55e3...0eea4b44`
+          - [ ] **0.16.0: only missions started from Main Menu > Campaign count, and a mission map started
+            from Custom Scenario is always played as the mission (Maxx444, 2026-12-31). Has 0.15.0 in it. Built and installed 2026-12-31 (Maxx444: yes), not seen in the game yet.**
+            - Why: Human 2, played 20 minutes on 2026-12-31 from Custom Scenario, ran as an ordinary game on that map:
+              the person was player 1 and not 0, a hall had 1200 hit points and not 2500, the map's goal was 0.
+              Not known: whether another choice was made on that screen, or the port's menu left one behind
+            - How: a third hook, on `TransitionGameState`. When the player presses Start there on one of the 24
+              mission maps, the screen's choices are set to "as the map has it", as the port's menu does.
+              So its goals, its units' values and its computer players are the map's
+            - Such a match changes no progress, and the briefing over the map says so. A mission begun
+              again in the match is meant to count still, if it came from the port's menu; to be seen in the game
+            - To play such a map as an ordinary match, "Warcraft I Rules" has to be off
+            - Not in it: Warcraft I's own orders for the computer in each mission. The maps only say whether
+              a side attacks or defends (third and fourth jobs)
+            - The reset's question begins with "Are you sure?" (Maxx444 likes its two answers)
+            - Tests and lint pass. Kept in `out/plugin/built-0.16.0`, sha256 `f0b5deed...51bd0a9c`
+          - [ ] **0.17.0: Warcraft I's computer player, in the campaign and in Custom Scenario (Maxx444, 2026-12-31:
+            "Research as needed and build it"). Built and installed 2027-01-01 (Maxx444: yes); played the same day on Human 2 and Human 3, no faults in the logs.**
+            - Human 3: from about 1 to 7 minutes the computer trained nobody and sent nobody. It was at its food
+              limit: 4 farms and a hall feed 17, it had 13 fighters and 4 workers. Warcraft I has the same limit for
+              its computer (`004EC890`), so nothing is changed. It trained again as soon as its men fell
+            - The computer's sides train, work, put back what was lost and attack by each mission's own table
+              and routes. What Warcraft I does: `docs/w1r-port-computer-player.md`; how it is done: the plugin's README
+            - Needs new `.w1r` files (the `plan` line). The maps themselves are the same to the byte, all 188
+            - Checked without the game: the places in the program in builds 3117 and 3110 (2818 is refused), and all
+              24 missions and 58 other maps run in a simulation. The maps for two people (21 levels) and the fan
+              levels stay with Warcraft II's computer: Warcraft I's never begins a town (seq 320). A second look at the part that touches the game found four faults in
+              the sides' money and loads and one needless step on other saved games; all five are mended
+            - Still to be seen in the game: a mission with churches or towers, and a saved game
+            - Not in it: the computer's spells and upgrades; no try beside Smarter AI
+            - Tests and lint pass. Kept in `out/plugin/built-0.17.0`, sha256 `a7b338e9...f313db02`
+          - [ ] **0.18.0: the briefing before a match looks as in Warcraft I (Maxx444, 2027-01-01, seq 326). Built
+            2027-01-01, installed the same day (Maxx444: yes, seq 332), not seen in the game yet.**
+            - The room is Warcraft I's own film, played from its folder by Warcraft II's film player (the routine
+              is found in builds 3117, 3110 and 2818). If it cannot be played, the still room is shown
+            - The place's name, the story rising 25 units a second, Continue. No goals there, as in
+              Warcraft I. Back at the bottom left goes to the mission list (Maxx444: keep it, seq 330)
+            - A drawing made from the plugin's layout at 1920x1200 was held against Maxx444's two pictures: frame, name,
+              line width, resting place and button agree within a few pixels. Drawn by a script, not by the game
+            - At 1920x1200 Warcraft II's menus leave a black band of 60 pixels above and below; whether the film
+              fills them, as in Warcraft I, is to be seen
+            - Also in it (Maxx444, 2027-01-01, seq 328): Previous on Warcraft II's own campaign screen goes back to the
+              choice between Warcraft I and II, not to the main menu
+            - To be looked at in the game: the film and its loop, the cut of the text at the frame's edge, the
+              start of the match after Continue, and the memory the film takes
+            - Tests and lint pass. Kept in `out/plugin/built-0.18.0`, sha256 `59d8a1f6...6789b57b`
+          - [ ] **0.18.1: the briefing's room moves. Built and installed 2027-01-01 (Maxx444: yes, seq 336). Still a still picture (Maxx444 and the logs, same day).**
+            - By the logs of 0.18.0 (2027-01-01) the room was the still picture: the Mod Loader hooks the start of the
+              game's film routine, to leave out the game's first film, and the plugin took that for another routine.
+              The loader hands every other film on as it is, so the plugin now plays its film through the hook
+            - Tests and lint pass, one of them with the hook in place. Kept in `out/plugin/built-0.18.1`, sha256 `fa1cbee5...97a45a17`
+          - [ ] **0.18.2: the same, one step further. Built 2027-01-01, never installed; 0.18.3 takes its place.**
+            - 0.18.1 got past the loader's hook and stopped at the routine that clears the menu's background: the Map
+              Preview plugin hooks it. It is now read through the hook and held against the routine after it
+            - If a step still fails, the log says which and what bytes are there. The steps after this one have
+              never run in the game
+            - Tests and lint pass. Kept in `out/plugin/built-0.18.2`, sha256 `fd62da5e...759f7a8a`; the questions for Codex are in
+              `out/plugin/review-0.18.2-film.md`
+          - [ ] **0.18.3: 0.18.2 with Codex's review in it (seq 341). Built and installed 2027-01-01 (Maxx444: yes, seq 344). Seen moving by Maxx444 the same day (seq 346); four briefings in the log, no faults.**
+            - Mended: after an answer it did not look for, the plugin forgot the film without stopping it. It is now
+              always stopped, and the game puts its own background back
+            - New test: the steps of the film with a stand-in for the game's routine (begin, go round, stop, wrong answers)
+            - The log says how many frames the film was shown for
+            - Codex: that the film is really seen can only be told in the game
+            - Tests and lint pass. Kept in `out/plugin/built-0.18.3`, sha256 `dbd6ac5b...a9a139fa`
+          - [ ] **Six more of Warcraft I's pictures (2026-12-30): built in `out/unit-sheets-013` and put in the
+            plugin's folder with 0.13.0 (Maxx444: yes; the old ones are in `out/plugin/rollback-0.12.0`), not seen in the game yet.** Conjurer (the Mage's place), Warlock (Death Knight), Temple,
+            Kennel (Ogre Mound), Stormwind Keep (Castle), Blackrock Spire (Fortress), HD and classic. That makes
+            13 kinds of unit and all 19 buildings
+            - Checked by the tool: no other unit's or building's HD picture changed; every sheet is within 8192 pixels
+            - Not in it: Cleric and Necrolyte (they share a picture with the Knight and the Raider), the
+              creatures, and card pictures for the Conjurer and the Warlock
           - [ ] **Units and mines that were missing at the start: cause found and maps mended
             2026-12-30, in the test copy (Maxx444: yes), not seen in the game yet**
             - Warcraft II leaves out a unit or building when a cell it stands on is blocked (trees, rock, water).
@@ -1326,8 +1446,7 @@ Maps:
             name is changed (17 units and 10 buildings differ); no sound is handed over in single player
           - **Decided by Maxx444, 2026-12-30:** no file of Warcraft II's is replaced where that can be
             helped: new files, or Warcraft I's read while the game runs. Farm, lumber mill and gold mine, for which
-            Warcraft I has no sound: the player chooses at the first install, Warcraft II's or none. Open: which of
-            Warcraft I's four axe sounds is used
+            Warcraft I has no sound: the player chooses at the first install, Warcraft II's or none
             - Open, from 0.6.1: the Ogres of a human side **look** like Knights in the game (8 maps); the map
               cannot say otherwise, so changing them back would be the plugin's
           - **Game build 1.0.2.3117** (in Main on 2026-12-15; Maxx444 is moving the test copy
