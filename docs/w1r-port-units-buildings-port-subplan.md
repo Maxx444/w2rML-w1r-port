@@ -80,6 +80,59 @@ This is the largest remaining content gap. Correct building sizes also let the m
   `crates/w1r-port/src/unitscript.rs`). The Footman's first order, read by eye, had walking
   rows 9 and 11 the wrong way round. Every unit converted since is lined up by the tool.
 
+## Stand-ins to change (a suggestion, 2026-11-29: needs review, not built)
+
+**Status: suggestion only.** Nothing here is decided. It needs Maxx444's review, and two of its
+points need a look in the game first (marked below).
+
+**Since this was written (note added 2026-12-01).** Maxx444 decided on 2026-11-30 that
+stand-ins keep off the unit numbers the Mod Loader counts as free (20-25, 34-37, 44, 46-48,
+54), so that all of them stay for the project that puts both games' units in one match. That
+rules out three numbers proposed below: Grom Hellscream (25), Danath (46) and Korgath
+Bladefist (47). It also means Medivh has to move off Khadgar (24), which the "Keep" list
+below still names. Read from the maps' own unit data the same day: Warcraft II's Daemon has
+a flyer's movement class, so "believed to fly" below is settled by the data, though not yet
+seen in a game. A revised table is to be drawn up from the units outside the free list
+(`TRACKER.md`, "Do it now", item 23). Everything else in this section stands as proposed.
+
+The converter turns each Warcraft I unit type into a Warcraft II unit (`stand_in` in
+`crates/w1-formats/src/pud.rs`). Checked against the levels and Warcraft II's `unitdata.dat` on
+2026-11-29, five groups should change before the units port gives each stand-in its art. Maxx444
+asked for this to go into the plans only; the table in the code is unchanged.
+
+**The rule:** every Warcraft I type that is on a map gets a Warcraft II number of its own, a
+monster gets a body that fights on the ground, and a unit a mission goal names gets a number
+nothing else uses.
+
+| Warcraft I unit | Stand-in now | Problem | Proposed |
+|---|---|---|---|
+| Ogre (type 19) | Ogre | The Raider (type 7) is also Ogre, and `orc04` (4 Raiders, 19 Ogres) and `orc08` have both: one look and one set of numbers for two units | A melee type of its own, such as Korgath Bladefist (47). The Raider keeps Ogre: it must be trainable at the Orc barracks |
+| Spider, Slime, Scorpion (21, 22, 24) | Critter | Three types on one stand-in (all three are on `orc08`). The Critter is Warcraft II's harmless animal: 5 hit points and no damage in stock data. Whether it fights once the map gives it Warcraft I's numbers has **not been seen in a game** | A fighting ground type each, such as Attack Peon (17), Danath (46), Uther (52) |
+| Fire Elemental, Water Elemental (23, 31) | Daemon | Three types on one stand-in; `human08` has four Fire Elementals and the Daemon together. Warcraft II's Daemon is believed to fly, which would take it over dungeon walls and out of reach of melee units: **to check in a game** | Ground types of their own, and one for the Daemon (28) too if it does fly |
+| Griselda, Garona (17, 18) | Grunt | Mission targets ("kill Griselda and her minions", "save Garona") that look and count like any Grunt, so a goal check cannot find them | A hero number each, such as Grom Hellscream (25) and Zuljin (53). Lothar and Medivh already have their own |
+| Cleric, Necrolyte (12, 13) | Paladin, Ogre-Mage | In Warcraft II these are the upgraded Knight and Ogre. The converter borrows the stock upgrade rules and does not switch that research off, so researching it on a converted map would turn every Knight into the Cleric's stand-in, and every Raider into the Necrolyte's | Keep the pairing (it gives the Cleric Heal and Holy Vision) and have the converter switch those two upgrades off in each map |
+
+**Keep:** Human Catapult as Ballista, Spearman as Troll Axethrower, Conjurer as Mage, Warlock as
+Death Knight, Medivh as Khadgar, Brigand as Attack Peasant, and all the buildings. Wounded as
+Peasant is not ideal (a rescued Peasant can build and repair) but `human04` starts with no
+gold; low priority.
+
+**Before deciding:**
+
+- Three of the numbers proposed here (25, 46, 47) are among those the Mod Loader counts as free
+  for new units (20-25, 34-37, 44, 46-48, 54). As stand-ins they are stock types, which is what
+  the port wants, but each one used here is one fewer for a project that adds units beside
+  Warcraft II's.
+- Maps sent to other players may only carry unit numbers the loader's check allows; 25, 46, 47,
+  52 and 53 are allowed, and so is 17.
+- The exact pick matters little, because the art is replaced in this port anyway. What matters
+  is the rule above.
+- Two things need a game: does a Critter with Warcraft I's numbers fight, and does the Daemon
+  fly.
+- Clerics and Necrolytes can only be placed, not trained: Warcraft II's Church and Altar train
+  nothing, and an extension cannot give a stock unit a new place to be trained. How they are
+  trained is an open question of this sub-plan.
+
 ## Goal
 
 A converted map loads in W2R and shows authentic W1 units and buildings:
