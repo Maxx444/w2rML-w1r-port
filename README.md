@@ -1,11 +1,10 @@
 # w2rML-w1r-port
 
 Warcraft: Orcs & Humans inside Warcraft II Remastered, loaded through the W2R Mod Loader. MIT licensed.
-Development build by Maxx444. Work in progress: it builds every Warcraft I level and tileset as
-Warcraft II Remastered maps and tilesets, and eleven units, of which the first nine were **seen
-in a game on 2026-12-05** (in Arcade games) and the Raider and Spearman are built but not yet
-seen; missions, buildings and the computer's behaviour are not done. `TRACKER.md` says what has
-been seen working.
+Development build by Maxx444. The 0.21.1 checkpoint includes campaign briefings, mission progression,
+direct starts, restored graphics on save loads and Save/Load diagnostics. Unit and building parity
+is still in progress. See the [release notes](docs/release-0.21.1.md), [plugin guide](crates/w1r-plugin/README.md)
+and [test tracker](TRACKER.md).
 
 It converts from **your own installed games**. No Blizzard art, sound or maps are in this repository,
 and nothing it produces may be committed or hosted (see `.gitignore`).
@@ -19,7 +18,8 @@ cargo run -p w1r-port -- render human01              # out\human01.png: the map 
 cargo run -p w1r-port -- render one_f01 --variant 3  # custom maps have several possible starts
 cargo run -p w1r-port -- units                       # every unit type: hit points, size, sight, walking pace, shot, where it is used
 cargo run -p w1r-port -- goals                       # every mission's kind of goal, rescue count and objective text
-cargo run -p w1r-port -- tileset forest              # a tileset as Warcraft II files (classic, tables, HD, minimap), in outcargo run -p w1r-port -- tileset winter              # the forest in the colours of your own Warcraft II winter (see "Winter and Wasteland" below)
+cargo run -p w1r-port -- tileset forest              # a tileset as Warcraft II files (classic, tables, HD, minimap), in out
+cargo run -p w1r-port -- tileset winter              # the forest in the colours of your own Warcraft II winter (see "Winter and Wasteland" below)
 cargo run -p w1r-port -- tileset wasteland           # the forest in the colours of your own Warcraft II wasteland
 cargo run -p w1r-port -- unit-sheets                 # the units and all terrain as built files for the port's plugin, in the Mod Loader's folder for it
 \

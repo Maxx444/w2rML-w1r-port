@@ -1,7 +1,7 @@
 [package]
 name = "w1r-plugin"
 description = "The Warcraft I port's own plugin for the W2R Mod Loader: rules a map cannot carry and files a map load asks for (work in progress; this version ends a match by Warcraft I's goals and hands the game built pictures, on the port's maps in single player)"
-version = "0.18.3"
+version = "0.21.1"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true

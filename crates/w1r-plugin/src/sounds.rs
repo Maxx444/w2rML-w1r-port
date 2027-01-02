@@ -16,8 +16,7 @@
 //! is given here in the form of `swap::normal` (lower case, forward slashes).
 //!
 //! Left out on purpose:
-//! - **Music.** Warcraft I's is OGG, and the game asks for WAV. Converting needs an OGG decoder,
-//!   which the port does not have yet.
+//! - **Music.** That goes through the loader, which takes Warcraft I's files as they are (`music.rs`).
 //! - **Menu sounds** (`Sfx\Button.wav`, `Sfx\Menu.wav`): the menus are shared with Warcraft II.
 //!   `MENU` names Warcraft I's two for the port's own screens.
 //! - **Speech** (`Speech\...`): it belongs to Warcraft II's campaign. The port's briefing plays

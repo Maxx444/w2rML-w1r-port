@@ -96,6 +96,21 @@ pub fn show(lines: u8) {
     SHOWN.store(lines, Ordering::Release);
 }
 
+pub fn shown() -> u8 {
+    SHOWN.load(Ordering::Acquire)
+}
+
+/// Whether the plugin's lines were counted, which comes before each drawing, since this was asked last.
+static COUNTED: AtomicBool = AtomicBool::new(false);
+
+pub fn was_counted() -> bool {
+    COUNTED.swap(false, Ordering::AcqRel)
+}
+
+/// Held by each test that changes `SHOWN`.
+#[cfg(test)]
+pub static SHOWN_IN_TESTS: Mutex<()> = Mutex::new(());
+
 /// The lines to be drawn in green.
 static DONE: AtomicU8 = AtomicU8::new(0);
 
@@ -224,7 +239,11 @@ unsafe extern "C" fn draw(ctx: *mut c_void, width: i32, height: f32) {
 unsafe extern "C" fn count(ctx: *mut c_void, width: i32) -> i32 {
     let shown = SHOWN.load(Ordering::Acquire);
     match drawing() {
-        Some((of, _, _)) if shown != 0 => chosen(shown).map(|(_, line)| rows(of, ctx, line, width)).sum(),
+        Some((of, _, _)) if shown != 0 => {
+            COUNTED.store(true, Ordering::Release);
+            crate::hudlines::put_back();
+            chosen(shown).map(|(_, line)| rows(of, ctx, line, width)).sum()
+        }
         _ => {
             let next = NEXT_COUNT.load(Ordering::Acquire);
             if next.is_null() {
@@ -399,6 +418,7 @@ mod tests {
         unsafe extern "C" fn own_count(_: *mut c_void, _: i32) -> i32 {
             77
         }
+        let _one = SHOWN_IN_TESTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         NEXT_DRAW.store(own_draw as Draw as *mut c_void, Ordering::Release);
         NEXT_COUNT.store(own_count as Count as *mut c_void, Ordering::Release);
         for (at, to) in CALLS.iter().zip([of as RowsOf as usize, row as NewRow as usize, text as Wrapped as usize]) {

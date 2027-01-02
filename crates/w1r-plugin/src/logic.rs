@@ -15,6 +15,18 @@ pub fn is_w1_map(path: &str) -> bool {
     name.starts_with("w1 ") && name.ends_with(".pud")
 }
 
+/// What the game loads its next map by (since 0.20.1). It has a number beside the chosen map's path, and the
+/// path counts only where the number is none of its own maps': the campaigns' missions, the scenarios
+/// that come with it, and the ones it plays by itself. For a mission it does not clear the path, which
+/// then is still the last map's. So for one of those this gives a text that is no map's path.
+pub fn held(number: u16, path: impl FnOnce() -> String) -> String {
+    // the same bounds as in the game's routine `LoadMapFile`
+    match number {
+        0x4AF..=0x4B2 | 0x4C4..=0x4DF | 0x52C8..=0x52E3 | 0x53C6.. => format!("(the game's own map {number:#X})"),
+        _ => path(),
+    }
+}
+
 /// The text at the start of `bytes`, up to its first zero byte. Anything that is not a plain
 /// printable character is shown as `?`, so a table that turns out not to be text does no harm.
 pub fn text(bytes: &[u8]) -> String {
@@ -252,6 +264,20 @@ mod tests {
         assert!(!is_w1_map(""));
         // a folder called "W1 ..." does not make its maps Warcraft I maps
         assert!(!is_w1_map(r"Maps\W1 stuff\Garden of War.pud"));
+    }
+
+    /// A Warcraft II mission after one of the port's maps, whose path the game still holds (seq 463).
+    #[test]
+    fn a_path_left_from_the_match_before_is_not_the_map() {
+        let left = || r"Maps\0 Warcraft I port\W1 orc03.pud".to_string();
+        for own in [0x4AF, 0x4B2, 0x4C4, 0x4DF, 0x52C8, 0x52CF, 0x52E3, 0x53C6, 0x53CD, 0x53DD, u16::MAX] {
+            let map = held(own, left);
+            assert!(!is_w1_map(&map) && crate::campaign::Mission::of_map(&map).is_none(), "{own:#X}");
+            assert!(!Seen { map: Some(map), networked: Some(false), enabled: true }.would_act());
+        }
+        for none in [0, 1, 0x4AE, 0x4B3, 0x4C3, 0x4E0, 0x52C7, 0x52E4, 0x53C5] {
+            assert_eq!(held(none, left), left(), "{none:#X}");
+        }
     }
 
     #[test]

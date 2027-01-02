@@ -86,6 +86,7 @@ pub mod campaign;
 pub mod enemy;
 pub mod goals;
 pub mod hearing;
+mod hudlines;
 pub mod journal;
 pub mod loadscreen;
 pub mod logic;
@@ -96,12 +97,17 @@ mod room;
 pub mod mind;
 pub mod mission_log;
 pub mod names;
+pub mod music;
+mod musicrow;
 pub mod naming;
 pub mod objectives;
 pub mod reads;
 pub mod record;
+mod savelist;
 pub mod sounds;
 pub mod swap;
+#[cfg(target_arch = "x86")]
+pub mod w2back;
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -223,6 +229,8 @@ fn clean_answer(gone: usize, left: usize) -> String {
 
 /// The names the loader gives the two things the frame reads at the start of a match.
 const MAP_PATH: &str = "SelectedMapPath";
+/// Says whether the path counts (`logic::held`).
+const MAP_ID: &str = "SelectedMapId";
 const NETWORKED: &str = "NetworkedMatch";
 
 /// The game's tables the probe writes down, by the names the loader publishes. Reading is the
@@ -492,6 +500,7 @@ unsafe extern "C" fn on_frame(overlay: *const W2rOverlay) {
     if let Some(h) = host() {
         mission_log::frame(h);
         count_mission(h);
+        music::tick(h);
     }
     if let Some(overlay) = unsafe { overlay.as_ref() } {
         briefing::draw(overlay);
@@ -501,7 +510,10 @@ unsafe extern "C" fn on_frame(overlay: *const W2rOverlay) {
 /// What the plugin can tell about the match that is starting.
 fn look(h: &W2rHost) -> Seen {
     Seen {
-        map: read(h, MAP_PATH, 512).ok().map(|bytes| logic::text(&bytes)),
+        map: read(h, MAP_ID, 2).ok().and_then(|id| {
+            let path = read(h, MAP_PATH, 512).ok()?;
+            Some(logic::held(u16::from_le_bytes([id[0], id[1]]), || logic::text(&path)))
+        }),
         // One byte is taken as the answer. How wide the game's flag really is will show in the
         // probe file; until that is read, "not single player" is the safe way to be wrong.
         networked: read(h, NETWORKED, 4).ok().map(|bytes| bytes[0] != 0),
@@ -781,6 +793,11 @@ fn set_goals(h: &W2rHost) {
         Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
         None => {}
     }
+    match hudlines::set(h, wanted) {
+        Some(Ok(line)) => note(Area::Plugin, &line),
+        Some(Err(line)) => log(h, W2R_LOG_WARN, &line),
+        None => {}
+    }
     goals::set(wanted);
     match menu::set(h, wanted) {
         Some(Ok(line)) => note(Area::Plugin, &line),
@@ -859,6 +876,14 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
         "Watch File Reads",
         "Research. Lists the files the game asks for, most of all while a map loads, in a file in its log folder (logs\\w1r-port). Every request is passed on unchanged. Needs Debug Log on. Uses hooks; turn off when not needed.",
     );
+    let in_list = musicrow::begins(h);
+    music::declare(h, in_list.is_ok());
+    if let Err(why) = in_list {
+        note(Area::Plugin, &format!("music: the choice has rows of its own on the Sound page: {why}"));
+    }
+    if unsafe { (h.subscribe)(h.token, music::ASK) } != W2R_OK {
+        note(Area::Plugin, "music: this loader does not say when the game picks a song, so Warcraft II's is heard");
+    }
     for (event, name) in [
         (W2R_EVT_MATCH_START, "match start"),
         (W2R_EVT_MATCH_END, "match end"),
@@ -885,6 +910,7 @@ unsafe extern "C" fn on_load(host: *const W2rHost) -> W2rStatus {
     set_hooks(h);
     set_mission_log(h);
     set_goals(h);
+    music::set(h, setting(h, ENABLED, true));
     note(Area::Plugin, &briefing::ask_for_keys(h));
     W2R_OK
 }
@@ -935,9 +961,9 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
             if let Some(line) = goals::match_begins(h, seen.would_act(), seen.map.as_deref()) {
                 note(Area::Match, &format!("goals: {line}"));
             }
-            // not for a saved game, which the plugin does not judge: its briefing is long read; nor
+            // not for a saved game: its briefing is long read; nor where the plugin does not judge, or
             // where it was read in the menu just now
-            if let Some(line) = briefing::match_begins(h, mission, !menu::started_here(mission) && goals::judges(), counts) {
+            if let Some(line) = briefing::match_begins(h, mission, !menu::started_here(mission) && !swap::saved_game() && goals::judges(), counts) {
                 note(Area::Match, &line);
             }
             mission_log::match_begins(h, seen.w1_map() && seen.networked == Some(false));
@@ -965,6 +991,7 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
             reads::mark("match end");
             write_reads(h);
         }
+        music::ASK => unsafe { music::asked(h, e.payload, || look(h)) },
         W2R_EVT_HOTKEY => {
             let keys = unsafe { e.payload.cast::<W2rEvtHotkey>().as_ref() };
             if keys.is_some_and(|keys| keys.id == briefing::HOTKEY) {
@@ -976,6 +1003,7 @@ unsafe extern "C" fn on_event(event: *const W2rEvent) {
             set_hooks(h);
             set_mission_log(h);
             set_goals(h);
+            music::set(h, setting(h, ENABLED, true));
         }
         W2R_EVT_SHUTDOWN => {
             reads::mark("the game is closing");
@@ -1164,6 +1192,8 @@ fn clean_up_rows(ui: &W2rUi) {
 unsafe extern "C" fn on_unload() {
     if let Some(h) = host() {
         menu::ends(h);
+        musicrow::ends(h);
+        music::ends(h);
         enemy::ends(h);
         art::ends();
         let _ = hearing::briefing(None);
@@ -1173,6 +1203,7 @@ unsafe extern "C" fn on_unload() {
         let _ = mission_log::set(h, false);
         count_mission(h);
         goals::match_ends();
+        let _ = hudlines::set(h, false);
         let _ = objectives::set(h, false);
         if h.struct_size >= W2R_HOST_OVERLAY_DRAW_SIZE {
             unsafe { (h.overlay_draw_register)(h.token, None) };

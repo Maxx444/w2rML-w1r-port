@@ -335,10 +335,32 @@ fn imported(new: [usize; 2], progress: &Progress) -> String {
     format!("Brought in {} from Warcraft I. Won now: {human}, {orc}.", if new[0] + new[1] == 1 { "1 mission".to_string() } else { format!("{} missions", new[0] + new[1]) })
 }
 
+/// What follows on a mission of the campaign that was won.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    Mission(Mission),
+    /// The last one was won: the side's missions.
+    All(Side),
+}
+
+/// For when the game is back in its menus after a mission that was won and counted.
+static AFTER: Mutex<Option<After>> = Mutex::new(None);
+
+/// What to go on to in the menus, told once.
+pub fn goes_on() -> Option<After> {
+    AFTER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
+}
+
+/// The mission after the one won, also where that one had been won before.
+fn after(won: Mission) -> After {
+    Mission::new(won.side, won.number + 1).map_or(After::All(won.side), After::Mission)
+}
+
 /// A match begins, on this mission if it is one. `counts`: it was started from the port's menu. The
 /// answer is for the log.
 pub fn match_begins(mission: Option<Mission>, counts: bool) -> Option<String> {
     *PLAYED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = mission.filter(|_| counts);
+    goes_on(); // another match was begun instead
     let mission = mission?;
     if !counts {
         return Some(format!("campaign: this is mission {}, not started from the campaign menu, so it does not count", mission.name()));
@@ -356,6 +378,8 @@ pub fn judged(verdict: Verdict) -> Option<Result<String, String>> {
         if !book.progress.record(mission, verdict) {
             return Ok(format!("campaign: {} is locked, so this match does not count", mission.name()));
         }
+        // also where it cannot be written down: the next one is open until the game is closed
+        *AFTER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (verdict == Verdict::Won).then(|| after(mission));
         book.save()?;
         let next = match book.progress.next(mission.side) {
             Some(next) => format!("the next mission is {}, map \"{}\"", next.name(), next.map()),
@@ -376,6 +400,12 @@ mod tests {
         assert!(judged(Verdict::Won).is_none(), "nothing is written for it");
         assert_eq!(match_begins(None, true), None);
         assert!(judged(Verdict::Won).is_none());
+    }
+
+    #[test]
+    fn a_mission_won_leads_to_the_next_and_the_last_to_the_list() {
+        assert_eq!(after(m(Side::Orc, 1)), After::Mission(m(Side::Orc, 2)));
+        assert_eq!(after(m(Side::Human, MISSIONS)), After::All(Side::Human));
     }
 
     fn m(side: Side, number: usize) -> Mission {

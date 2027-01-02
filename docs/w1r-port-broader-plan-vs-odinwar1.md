@@ -1,5 +1,7 @@
 # w1r-port Broader Plan vs OdinWar1
 
+> [0.21.1 checkpoint](release-0.21.1.md) ? See the release notes for tested behavior and known issues. The design and research below retain their original scope.
+
 **Project:** Maxx444/w2rML-w1r-port (w1r-port)  
 **Reference:** OdinWar1 (guffzilla/war1)  
 **Date:** 2026-11-28  

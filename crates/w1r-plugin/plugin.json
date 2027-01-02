@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "w1r-port",
   "name": "Warcraft I Port",
-  "version": "0.18.3",
+  "version": "0.21.1",
   "author": "Maxx444",
   "description": "For maps made by the Warcraft I port. In single player, Warcraft I's goals end a match, its computer player plays, and units, buildings and terrain have its pictures, built on this computer (w1r-port unit-sheets). It also logs the map played.",
   "entry": "w1r_port_plugin.dll",

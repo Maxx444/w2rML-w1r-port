@@ -1,5 +1,7 @@
 # Warcraft I Remastered file formats (as read by `w1-formats`)
 
+> [0.21.1 checkpoint](release-0.21.1.md) ? See the release notes for tested behavior and known issues. The design and research below retain their original scope.
+
 Everything here was worked out from the files in `C:\Program Files (x86)\Warcraft I Remastered\x86\Data`
 and from the game program beside them (`Warcraft.exe`, disassembled with Microsoft's `dumpbin`) on
 2026-11-23. Each fact says what it rests on. Addresses like `004EB5A0` are in that `Warcraft.exe`.

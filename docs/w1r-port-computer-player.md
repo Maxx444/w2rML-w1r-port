@@ -1,5 +1,7 @@
 # How Warcraft I's computer plays a mission
 
+> [0.21.1 checkpoint](release-0.21.1.md) ? See the release notes for tested behavior and known issues. The design and research below retain their original scope.
+
 Read from Warcraft I Remastered 1.0.0.2762 on 2026-12-31 (addresses in brackets) and from the 24 campaign
 level files. "Seen in the code" throughout; nothing here was timed in a running game.
 

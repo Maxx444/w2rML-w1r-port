@@ -1,5 +1,7 @@
 # Warcraft I Port (plugin)
 
+> [0.21.1 checkpoint](../../docs/release-0.21.1.md) ? Open Save and Load separately from the game menu before using the shortcuts. Debug logs include save filenames.
+
 The Warcraft I port's own plugin for the W2R Mod Loader. It is where rules go that a map cannot
 carry, and since 2026-12-02 also where the game is to be handed Warcraft I's files when one of
 the port's maps loads.
@@ -63,8 +65,8 @@ copies go into the plugin's data folder (`w2r\plugins\w1r-port\data\units`) with
 `built.txt` that says which of the game's files they were built from; they are not shipped.
 
 When a map begins to load the plugin decides (for the terrain a little earlier, see
-"Terrain" below), and hands the copies over only if all of this holds: "Warcraft I Rules" is on; the map is one of the port's (`W1 ....pud`) and not a saved
-game; the game says no other machine is in the match; the built files are all there; and the
+"Terrain" below), and hands the copies over only if all of this holds: "Warcraft I Rules" is on; the map is one of the port's (`W1 ....pud`), a saved
+game's as well (since 0.21.0, not seen yet); the game says no other machine is in the match; the built files are all there; and the
 game's own sheets still have the sizes written in `built.txt`. Otherwise the game gets its own
 files, as it does on every other map. If the game does not take a built file it is given its
 own after all, and the plugin warns in the loader's log. There is nothing to undo: the game's
@@ -75,7 +77,7 @@ converts on both sides, the workers carrying gold and wood, the buildings that h
 counterpart, (since 0.3.2) the units' card pictures, and (since 0.3.3) all of these in classic
 graphics too. The tool also builds what these units shoot (the arrow, which the Spearman
 throws too in the place of the Axethrower's axe, the catapults' stone and where it lands), in
-both graphics; the plugin needs no newer version for them. Not yet: saved games, the units'
+both graphics; the plugin needs no newer version for them. Not yet: the units'
 sounds and names, the spell casters, fire and the other effects.
 
 ### Terrain (since 0.4.0)
@@ -104,9 +106,10 @@ one for the tileset the game asks for.
 **When it is decided.** The first file of a tileset the game asks for is its wall table
 (`Art\bgs\Forest\nf_wall.bin`), and it asks before the map begins to load. The game holds the
 map's path by then, so the plugin decides there, on the same conditions as for the units, and
-looks at the first kilobyte of the map file for its kind. A saved game is known only when the
-map begins to load: from there on it gets the game's own terrain, and this version does not
-cover saved games.
+looks at the first kilobyte of the map file for its kind. A saved game brings
+its map's path with it, before these files are asked for, and is decided like a new match (since 0.21.0, not seen
+yet; until then it had the port's tables with Warcraft II's pictures, which put wrong tiles everywhere). The map has to be
+where it was when the game was saved: in another folder its kind cannot be read, and the terrain is Warcraft II's.
 
 **The built files** are in a folder for each terrain beside the other built files
 (`data\units\terrain-outdoor-forest`, `terrain-dungeon-winter`, ...), eight in all, each a lot of
@@ -134,7 +137,7 @@ another plugin (Newsflash, say) or a changed file is at work, that picture stays
 which it was: `loading picture: ...`. A game update with a new loading picture has the same effect
 until the plugin knows the new one.
 
-The game's first loading screen, its own maps and campaigns, multiplayer and saved games keep the
+The game's first loading screen, its own maps and campaigns, and multiplayer keep the
 game's picture. The small moving figures on the loading screen are the game's.
 
 ### Classic graphics (since 0.3.3)
@@ -423,11 +426,21 @@ picks it: its name turns gold, and its land and objectives are shown beside the 
 that is next is picked. Start Game opens its briefing.
 
 A mission starts as a custom scenario does, with everything as the map has it, and is won and
-lost like one started by hand. The plugin goes through the game's own custom scenario screen for
-that, which may be seen for a moment. Warcraft II's campaigns, their places and `GlobalSave.json` have
-no part in it. After a match the game goes back to its main menu.
+lost like one started by hand. Continue in the briefing goes straight to the match, without the game's
+custom scenario screen in between (since 0.20.0, not seen yet). The game speed is the one the player last
+had; that screen used to set it to 6. Warcraft II's campaigns, their places and `GlobalSave.json` have
+no part in it. After a victory
+that counts, the score screen leads on to the next mission's briefing (since 0.19.2, seen 2027-01-02), and after the
+twelfth to the list of missions; the main menu is not drawn in between (since 0.20.0, not seen yet). After a defeat
+the score screen's Continue leads back to the mission's briefing, and so does Restart in the match's menu or by its
+key, without the score screen: as in Warcraft II's campaigns (after a defeat since 0.20.2, seen 2027-01-02; in the
+match since 0.21.0, not seen yet). Until then the map was
+loaded again at once, which the loader does for every map that is not of the game's campaigns. It still does for a
+mission started by hand from Custom Scenario, and for one played from a game saved before Warcraft II was last started.
+Quit to Menu below Restart in the defeat box goes to the main menu (since 0.20.1, seen 2027-01-02). That button is
+on the port's maps, and in Warcraft II's campaigns too (since 0.20.2, not seen yet).
 
-The port's maps must be in the game's `Maps` folder or in a folder in it; otherwise the briefing says
+The port's maps must be in the game's `Maps` folder, in a folder in it, or (since 0.20.0) in a folder in one of those; otherwise the briefing says
 so and Continue is grey. It is under the switch "Warcraft I Rules". Where a part of the game is not as the
 plugin knows it, the Campaign button stays the game's own and the log says why (`menu: ...`).
 
@@ -454,7 +467,44 @@ each was listened to):
 - **Briefings aloud**: the briefing before a mission is read by Warcraft I's own voice. Windows plays it and not
   the game, so the game's volumes do not count for it.
 
-Not in it: Warcraft I's music, which is in a form the game does not take.
+### Music (since 0.19.0, heard in the game 2027-01-01; in the game's own list since 0.19.1, seen 2027-01-02)
+
+Warcraft I's music is chosen in the game's own list, **Options > Sound > Music Version**, which has five
+entries (since 0.21.0, not seen yet): the game's own Classic and Remastered, then Warcraft I Classic, Warcraft I Remastered and Random.
+The game plays it at its own Music Volume. A pick holds at once. Random is all four versions, with the same chance for
+each: in a match the songs of the player's race, Human or Orc, from all four follow one another in a new order, and
+every other screen picks one song each time it opens. Which of Warcraft II's versions is heard is drawn when the game opens
+the song; the game's own setting stays as it is. Warcraft II has its first and last song of each side in one version only.
+
+- **On the port's maps and in its campaign**, in single player, Warcraft I Remastered is chosen from the
+  beginning. What is picked during such a match is for these maps.
+- **Anywhere else** (the menus and Warcraft II's own single player games) it is Warcraft II's until the player picks
+  Warcraft I's. That pick also sets the version for the port's maps; picking Warcraft II's again leaves them theirs.
+- From one version to the other, the song before goes on until the new ones are ready.
+
+Each song repeats as a whole. Until 0.19.1 the menus' and the briefings' repeated from a place inside them, as in
+Warcraft I, and Warcraft II's menus then stopped them at once (mended in 0.19.2, heard 2027-01-02).
+
+As in Warcraft I a mission of the campaign has its own song: the three Human or the three Orc ones in turn. Any other of the
+port's maps has one of the six by chance. That song goes on through the match (since 0.21.0, not heard yet; before, all six followed one
+another, as they still do in Warcraft II's own games). Random is not bound to the mission. And the briefings, a victory and a defeat
+have their own. The plugin links the songs from the player's Warcraft I Remastered into its `data` folder, which
+takes no room; where the two are on different drives it copies them (94 MB, and 32 MB for Classic). Warcraft I's own
+files are not changed. The loader makes the songs ready for the game and keeps what it makes: about 360 MB for
+each version that was chosen. Without Warcraft I Remastered, or with a loader that has no music for plugins,
+Warcraft II's music stays. With a loader whose list cannot be added to, the choice has two rows of its own.
+
+### The goals on the match's screen, and the way back from a briefing (since 0.19.0, seen in the game 2027-01-01)
+
+- On the port's maps the goals are always at the top left during a match, as in Warcraft II's own missions, and
+  turn green when they are fulfilled. The game's option to hide objectives counts for them too.
+- Warcraft II's own campaign briefings have a button "Previous" beside Continue. It goes to that campaign's
+  mission list. Progress is not touched. The game's loading picture no longer shows in between (since 0.20.1, not
+  seen yet).
+
+**Warcraft II's own missions after one of the port's maps** got the port's pictures until 0.20.0, which looked
+broken and could end the game. The game still holds the last map's path then, and the plugin went by it. Since
+0.20.1 it goes by what the game itself loads the map by.
 
 Each of these, and the pictures of the menu, has a box on the plugin's card: "Warcraft I's pictures in its
 menu", "Read Warcraft I's briefings aloud", "Warcraft I's sounds on its maps", "Farms, lumber mills and gold
@@ -551,6 +601,25 @@ while it is off the plugin writes no file at all, and the file watcher's hooks a
 
 The `logs` folder is not the plugin's own, so the plugin writes these files itself and not
 through the loader. It finds the folder from where its own file is installed.
+
+### What the Load and Save menus list (since 0.21.1): looking only
+
+The game reads the folder of the saved games when Load or Save is opened with a button. Its keys for the two in a
+match leave that out, so the list can be empty or old. The plugin does not change that; it writes to the debug log
+(`saved games: ...`)
+
+- each time one of the two opens: whether a menu stood there before it or not, whether a new list was seen right before,
+  the names in the list, and the names of the saved games in the folder;
+- each time the game makes one of the lists anew: the window before it, and the names before and after. The loader cannot
+  hook the routine that does it, as it has no name for it, so the plugin watches for a list at a new address instead;
+- after the menu is closed, what is new in the folder and what is gone.
+
+What the log marks as seen is observed. That the folder was read, or that a button or a key was used, is concluded from that:
+the log says "probably", and "unknown" where nothing can be concluded.
+
+These are the names the player gave the saved games, up to 40 in a line; the folder's path is not written. On every map,
+Warcraft II's as well, while Debug Log and the plugin's campaign menus are on. With a build of the game where the lists are not
+where the plugin knows them, the log says so once, and nothing else happens.
 
 ## Where it writes
 

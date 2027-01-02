@@ -1,5 +1,7 @@
 # Draft: Unit Stats, Priorities & Production Tables for w1r-port
 
+> [0.21.1 checkpoint](release-0.21.1.md) ? See the release notes for tested behavior and known issues. The design and research below retain their original scope.
+
 **Project:** Maxx444/w2rML-w1r-port (w1r-port)  
 **Date:** 2026-11-29  
 **Status:** Draft for review  

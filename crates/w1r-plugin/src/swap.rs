@@ -11,7 +11,7 @@
 //! The copies are handed over only when everything is known to be right:
 //!
 //! - the plugin's switch on the options screen is on;
-//! - the map that is loading is one of the port's (`W1 ....pud`), and not a saved game;
+//! - the map that is loading is one of the port's (`W1 ....pud`), a saved game's as well (since 0.21.0);
 //! - the game says no other machine is in the match;
 //! - the built files are all there, and the game's own sheets still have the sizes written
 //!   down in `built.txt` (a game update changes them, and then the sheets must be built again).
@@ -37,9 +37,12 @@
 //! before it begins to load the map (seen in the lists of file reads: after `upgrades.dat`,
 //! before `GameMapInit`). So the terrain is decided when the wall table is asked for
 //! (`terrain_begins`), from the map's path, which the game holds by then; the units are decided
-//! when the map begins to load, as before. A saved game gets the game's own terrain from the
-//! map's loading on (its three tables may have been handed over by then: saved games are not
-//! covered yet).
+//! when the map begins to load, as before.
+//!
+//! Since 0.21.0 a saved game is decided like a new match. The game takes the map's number and path out
+//! of the saved game before anything else of it (its `004AA9F0`), so they are the saved game's own when the
+//! tables are asked for, whatever was played before. Until then a saved game had the port's three tables with
+//! Warcraft II's pictures: the wrong tiles everywhere (seq 495).
 //!
 //! Since 0.4.1 a lot's files are kept in step while a map loads (`Turns`). On 2026-12-09 the
 //! game, short of memory, did not take the built big sheet of a side's units and got its own
@@ -502,15 +505,12 @@ pub fn prepare(ours: &Path, game_data: &Path) -> Result<Table, String> {
 
 /// Whether the built files are handed over for a map, and the line that says so in the log.
 /// `ready` is the table's units, or why there is no table.
-pub fn decision(enabled: bool, ready: Result<&[String], &str>, map: Option<&str>, saved_game: bool, networked: Option<bool>) -> (bool, String) {
+pub fn decision(enabled: bool, ready: Result<&[String], &str>, map: Option<&str>, networked: Option<bool>) -> (bool, String) {
     let no = |why: &str| (false, format!("units: the game's own pictures for this map ({why})"));
     match map {
         None => return no("the map's path could not be looked at"),
         Some(path) if !crate::logic::is_w1_map(path) => return no("not one of the port's maps"),
         Some(_) => {}
-    }
-    if saved_game {
-        return no("a saved game; this version does not act on those");
     }
     if !enabled {
         return no("the plugin's switch is off");
@@ -589,6 +589,8 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static PORT_MATCH: AtomicBool = AtomicBool::new(false);
 /// The kind of map whose terrain is being handed over: 0 none, 1 outdoor, 2 dungeon.
 static TERRAIN: AtomicU8 = AtomicU8::new(0);
+/// The map that began to load last is a saved game's.
+static SAVED: AtomicBool = AtomicBool::new(false);
 /// The terrain was decided since a map last began to load.
 static TERRAIN_FRESH: AtomicBool = AtomicBool::new(false);
 /// Where the game keeps whether other machines are in the match; 0 while not known.
@@ -674,7 +676,12 @@ pub fn port_match() -> bool {
 
 /// Whether this is a map of the port's with the switch on, in single player; a saved game's as well.
 pub fn ours_to_rule(map: Option<&str>) -> bool {
-    decision(ENABLED.load(Ordering::Acquire), Ok(&[]), map, false, networked_now()).0
+    decision(ENABLED.load(Ordering::Acquire), Ok(&[]), map, networked_now()).0
+}
+
+/// Whether the match that is loading or played was loaded from a saved game.
+pub fn saved_game() -> bool {
+    SAVED.load(Ordering::Acquire)
 }
 
 pub fn single_player() -> bool {
@@ -739,22 +746,18 @@ pub fn terrain_begins(map: Option<&[u8]>) -> String {
 }
 
 /// What becomes of the terrain decided earlier when the map begins to load, and a line about
-/// it where it changes: a saved game gets the game's own from here on, and so does a map whose
-/// tables were asked for under another map's name.
-fn terrain_at_map(map: Option<&str>, saved_game: bool) -> Option<String> {
+/// it where it changes: a map whose tables were asked for under another map's name gets the game's own
+/// from here on.
+fn terrain_at_map(map: Option<&str>) -> Option<String> {
     let fresh = TERRAIN_FRESH.swap(false, Ordering::AcqRel);
     let decided = terrain()?;
     let same_map = map.is_some() && lock(&TERRAIN_MAP).as_deref() == map;
-    let why = if saved_game {
-        "a saved game; this version does not act on those"
-    } else if !same_map {
-        "its tables were asked for under another map's name"
-    } else {
+    if same_map {
         return None;
-    };
+    }
     TERRAIN.store(0, Ordering::Release);
     let line = format!(
-        "terrain: the game's own from here on ({why}){}",
+        "terrain: the game's own from here on (its tables were asked for under another map's name){}",
         if fresh { format!("; the three tables of the tileset may already have been handed over as for {} maps", decided.name()) } else { String::new() }
     );
     *lock(&LAST_TERRAIN) = Some(line.clone());
@@ -765,27 +768,28 @@ fn terrain_at_map(map: Option<&str>, saved_game: bool) -> Option<String> {
 /// it calls nothing of the loader's and reads one byte of the game's. Returns the line that
 /// says what was decided.
 pub fn map_begins(map: Option<&[u8]>, saved_game: bool) -> String {
+    SAVED.store(saved_game, Ordering::Release);
     let networked = networked_now();
     let map = map.map(crate::record::path_text);
     // the counts run from the wall table's asking where the terrain was decided then
     let counted = TERRAIN_FRESH.load(Ordering::Acquire);
-    let terrain_changed = terrain_at_map(map.as_deref(), saved_game);
+    let terrain_changed = terrain_at_map(map.as_deref());
     let table = lock(&TABLE).clone();
     let why_not = lock(&WHY_NOT).clone();
     let ready = match &table {
         Some(table) => Ok(&table.units[..]),
         None => Err(why_not.as_str()),
     };
-    let (yes, line) = decision(ENABLED.load(Ordering::Acquire), ready, map.as_deref(), saved_game, networked);
+    let (yes, line) = decision(ENABLED.load(Ordering::Acquire), ready, map.as_deref(), networked);
     ACTIVE.store(yes, Ordering::Release);
     // the same questions, but for what is built
-    PORT_MATCH.store(decision(ENABLED.load(Ordering::Acquire), Ok(&[]), map.as_deref(), saved_game, networked).0, Ordering::Release);
+    PORT_MATCH.store(decision(ENABLED.load(Ordering::Acquire), Ok(&[]), map.as_deref(), networked).0, Ordering::Release);
     if !counted {
         afresh();
     }
     *lock(&LAST) = Some(line.clone());
     let terrain = terrain_changed.or_else(|| lock(&LAST_TERRAIN).clone()).unwrap_or_else(|| "terrain: the game's own for this map (no tileset's tables were asked for since the plugin began)".to_string());
-    format!("{line}; {terrain}")
+    format!("{}{line}; {terrain}", if saved_game { "a saved game; " } else { "" })
 }
 
 /// A built file to pass on in place of what the game asked for. It keeps the table alive while
@@ -1122,7 +1126,7 @@ mod tests {
         assert!(warning.len() < 400, "{}", warning.len());
         // however many lots are built, what was decided for a map fits a log line
         let many: Vec<String> = (0..40).map(|n| format!("lot {n}: a, b, c, d, e, f, g, h")).collect();
-        let (_, line) = decision(true, Ok(&many), Some("C:\\Maps\\W1 orc01.pud"), false, Some(false));
+        let (_, line) = decision(true, Ok(&many), Some("C:\\Maps\\W1 orc01.pud"), Some(false));
         assert!(line.len() < 200 && line.ends_with("(built lots: 40)"), "{line}");
     }
 
@@ -1191,19 +1195,38 @@ mod tests {
     fn files_are_handed_over_only_when_everything_is_known_to_be_right() {
         let units = ["orc: grunt".to_string()];
         let ours = Some("C:\\Games\\x86\\Maps\\0 Warcraft I port\\W1 orc01.pud");
-        let (yes, line) = decision(true, Ok(&units), ours, false, Some(false));
+        let (yes, line) = decision(true, Ok(&units), ours, Some(false));
         assert!(yes && line.contains("handed over for this map (built lots: 1)"), "{line}");
-        for (enabled, ready, map, saved, networked, why) in [
-            (false, Ok(&units[..]), ours, false, Some(false), "switch is off"),
-            (true, Ok(&units[..]), Some("C:\\Games\\x86\\Maps\\Garden of war.pud"), false, Some(false), "not one of the port's maps"),
-            (true, Ok(&units[..]), None, false, Some(false), "could not be looked at"),
-            (true, Ok(&units[..]), ours, true, Some(false), "a saved game"),
-            (true, Ok(&units[..]), ours, false, Some(true), "multiplayer"),
-            (true, Ok(&units[..]), ours, false, None, "could not tell"),
-            (true, Err("no sheets have been built yet"), ours, false, Some(false), "no sheets have been built yet"),
+        for (enabled, ready, map, networked, why) in [
+            (false, Ok(&units[..]), ours, Some(false), "switch is off"),
+            (true, Ok(&units[..]), Some("C:\\Games\\x86\\Maps\\Garden of war.pud"), Some(false), "not one of the port's maps"),
+            (true, Ok(&units[..]), None, Some(false), "could not be looked at"),
+            (true, Ok(&units[..]), ours, Some(true), "multiplayer"),
+            (true, Ok(&units[..]), ours, None, "could not tell"),
+            (true, Err("no sheets have been built yet"), ours, Some(false), "no sheets have been built yet"),
         ] {
-            let (yes, line) = decision(enabled, ready, map, saved, networked);
+            let (yes, line) = decision(enabled, ready, map, networked);
             assert!(!yes && line.contains(why) && line.starts_with("units: the game's own pictures"), "{line}");
+        }
+    }
+
+    /// The pictures belong to the tables that were handed over, in a saved game as in a new match.
+    #[test]
+    fn the_terrain_stays_what_its_tables_were_decided_as() {
+        let (ours, other) = ("C:\\Maps\\W1 orc03.pud", "C:\\Maps\\W1 orc04.pud");
+        let decide = |map: &str| {
+            *lock(&TERRAIN_MAP) = Some(map.to_string());
+            TERRAIN_FRESH.store(true, Ordering::Release);
+            TERRAIN.store(1, Ordering::Release);
+        };
+        decide(ours);
+        assert_eq!(terrain_at_map(Some(ours)), None);
+        assert_eq!(terrain(), Some(MapKind::Outdoor));
+        for map in [Some(other), None] {
+            decide(ours);
+            let line = terrain_at_map(map).unwrap();
+            assert!(line.contains("under another map's name") && line.contains("for outdoor maps"), "{line}");
+            assert_eq!(terrain(), None);
         }
     }
 

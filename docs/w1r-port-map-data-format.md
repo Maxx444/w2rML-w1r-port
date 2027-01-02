@@ -1,5 +1,7 @@
 # The map data file (`W1 <level>.w1r`): format, version 1
 
+> [0.21.1 checkpoint](release-0.21.1.md) ? See the release notes for tested behavior and known issues. The design and research below retain their original scope.
+
 **Date:** 2026-12-12 (UTC)
 **Status:** agreed with the plugin's side on 2026-12-12. The converter writes it; the plugin does not read it yet.
 **Written by:** the converter (`crates/w1r-port`). **Read by:** the port's plugin (`crates/w1r-plugin`).

@@ -11,11 +11,37 @@
 //! is ended as always, and nothing of it is changed. For Warcraft II's campaigns the hook only
 //! passes on.
 //!
-//! **Starting a mission** goes the way a player goes: to the screen for custom scenarios, which
-//! sets up a single player match; there the map is chosen as a click in the list does; and the
-//! game's own routine for that screen's Start button is run with the button said to be pressed (the
-//! hook on `DrawMenuButton`). The screen is seen for a frame. The match is the same as one
-//! started there by hand, so Warcraft II's campaigns and their progress have no part in it.
+//! **Starting a mission** (since 0.20.0 without the screen for custom scenarios in between, seq 446):
+//! what a click on a map in that screen's list does is done here, and then the game's own routine for
+//! its Start button is run with the button said to be pressed (the hook on `DrawMenuButton`). That one
+//! sets up the single player match and goes on to it, from this screen as from that one. The match is
+//! the same as one started there by hand, so Warcraft II's campaigns and their progress have no part in
+//! it. What the other screen does when it opens is not needed: it fills its list, sets its choices back,
+//! which are written over here (`as_the_map_has_it`), starts a row of random numbers that the match
+//! starts anew, and sets the game speed to 6. Without that the match has the speed the player last had,
+//! as Warcraft II's own missions.
+//!
+//! **After a victory** the score screen's Continue leads to the main menu. Its state has to be that one:
+//! the game's outer loop knows none of the later screens, and for those it ends the program. So the
+//! state is changed where the main menu would be drawn (the hook on `MainMenuScreen`), and nothing of
+//! it is (`leads_on`). A briefing of Warcraft II's that was left goes the same way.
+//!
+//! **The defeat box** of the game has one button, Restart. On the port's maps (since 0.20.1, seq 463) and in
+//! Warcraft II's campaigns (since 0.20.2, seq 482) Quit to Menu stands below it. Pressed, the game is told that
+//! Restart was: its routine closes the box and goes to another screen, and that one is then the main menu's, as
+//! for the same button in the match's menu.
+//!
+//! **Beginning a mission again** (since 0.20.2, seq 482) leads to its briefing, as in Warcraft II's campaigns:
+//! from the score screen after a defeat, and at once from Restart in the match. The game itself has that only
+//! for its own campaigns. A map like the port's it sends to the main menu, and the loader, or another plugin,
+//! then has the same map loaded again. All of these ways are seen where the game goes from one state to
+//! another (`goes`): the way ends at the main menu, and from there `leads_on` opens the briefing. The game's
+//! Restart asks for an old setup screen on such a map. The loader changes that button, so that it asks for the
+//! map's loading, as in the game's campaigns. Loading a saved game in a match asks for the same, and is not
+//! touched: Restart is in the window `pause_menu`, and a saved game is chosen in another one (since 0.21.0,
+//! seq 492). The hook is put
+//! in anew when the main menu is first up, so that it is asked before those of the other plugins: one of them
+//! keeps the match's setup at a restart, to put it back into the map that loads next.
 //!
 //! **A mission started on that screen by hand** (since 0.16.0) is played as the mission too, whatever
 //! is chosen there (`player_starts`), but only one started from the port's own screens counts for the
@@ -295,6 +321,46 @@ fn previous(middle: f32, press: Press) -> Part {
     Part::Button(Place { x: middle - 400.0, y: 1940.0, w: 800.0, h: HIGH }, Text::Game(PREVIOUS), Some(press), false)
 }
 
+#[cfg(any(target_arch = "x86", test))]
+/// The screen after a mission that was won.
+fn follows(after: crate::campaign::After) -> Screen {
+    match after {
+        crate::campaign::After::Mission(next) => Screen::Briefing(next),
+        crate::campaign::After::All(side) => Screen::Missions(side),
+    }
+}
+
+/// The states of the game that count for beginning a mission again: its menus, a match being set going, the
+/// match, the score screen after a defeat, and what its Restart asks for on a map that is not of its campaigns.
+#[cfg(any(target_arch = "x86", test))]
+mod state {
+    pub const MATCH: i32 = 3;
+    pub const MENU: i32 = 4;
+    pub const LOAD: i32 = 5;
+    pub const DEFEAT: i32 = 7;
+    pub const RESTART: i32 = 0xC;
+}
+
+/// The game asks to go from one state to another. Answers with the state to go to instead, and the mission whose
+/// briefing is to come next. `again` is the one that was to come so far, and `played` tells which mission of the
+/// campaign this match is, if it is one. `in_menu`: it is asked from the match's own menu, where only Restart
+/// has a map loaded.
+#[cfg(any(target_arch = "x86", test))]
+fn goes(now: i32, asked: i32, in_menu: bool, again: Option<Mission>, played: impl FnOnce() -> Option<Mission>) -> (i32, Option<Mission>) {
+    match (now, asked) {
+        // the match is over: what it is left for counts, whatever was asked before
+        (state::MATCH, state::DEFEAT) => (asked, played()),
+        (state::MATCH, state::RESTART | state::LOAD) if asked == state::RESTART || in_menu => match played() {
+            Some(mission) => (state::MENU, Some(mission)),
+            None => (asked, None),
+        },
+        (state::MATCH, _) => (asked, None),
+        // somebody has the map loaded again after all
+        (_, state::MATCH) if again.is_some() => (state::MENU, again),
+        _ => (asked, again),
+    }
+}
+
 /// Whether a button of the game's own campaign screen is its way back, by its words. The game would go to
 /// its main menu; the player came from the choice between the two games.
 #[cfg(any(target_arch = "x86", test))]
@@ -501,7 +567,7 @@ mod game {
     use core::ffi::{c_char, c_void, CStr};
     use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
     use std::ffi::CString;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use w2r_abi::*;
 
@@ -521,6 +587,7 @@ mod game {
     /// Where to put the texture, its width and height, its pixels, their format, and how it is made bigger.
     type TextureFn = unsafe extern "C" fn(*mut *mut Texture, i32, i32, *const c_void, i32, i32) -> *mut c_void;
     type StateFn = unsafe extern "C" fn(i32);
+    type ScreenFn = unsafe extern "C" fn();
     type CheckMapFn = unsafe extern "C" fn(*const c_char) -> u32;
     /// The Start button's routine: an object whose second word says where to note the press.
     type StartFn = unsafe extern "thiscall" fn(*const StartButton);
@@ -555,7 +622,6 @@ mod game {
         place: PlaceFn,
         grey_begin: ContextFn,
         grey_end: ContextFn,
-        end_window: ContextFn,
         words: WordsFn,
         to_state: StateFn,
         check_map: CheckMapFn,
@@ -566,12 +632,21 @@ mod game {
         setup: *mut u8,
         map_path: *mut u8,
         map_id: *mut u16,
+        /// Set for a custom scenario, and cleared by the main menu.
+        no_objectives: *mut u8,
+        /// The state the game is in.
+        state: *const u16,
     }
     // plain addresses in the game's program, used on its main thread only
     unsafe impl Send for Game {}
 
-    const STATE_MENU: i32 = 4;
-    const STATE_CUSTOM: i32 = 0x14;
+    const STATE_MENU: i32 = state::MENU;
+    /// The campaign screen, as the main menu's own button for it goes to.
+    const STATE_CAMPAIGN: i32 = 0x11;
+    const STATE_DEFEAT: i32 = state::DEFEAT;
+    /// The two buttons of the defeat box: x, y, width, height. The game has one, 120 high at 381, in a box of
+    /// 1648 x 616 whose text ends at 330.
+    const DEFEAT_ROWS: [[f32; 4]; 2] = [[200.0, 334.0, 1248.0, 96.0], [200.0, 442.0, 1248.0, 96.0]];
     /// What the Start button's routine goes on to, once the match is set up.
     const STATE_MATCH: i32 = 5;
     /// Where the Start button's routine is, from the beginning of the program.
@@ -632,14 +707,26 @@ mod game {
     static ON_THEIRS: AtomicBool = AtomicBool::new(false);
     static NEXT_BUTTON: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
     static NEXT_STATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+    static NEXT_MAIN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
     /// The screen for custom scenarios was the last of the game's screens, and no match was started since.
     static ON_CUSTOM: AtomicBool = AtomicBool::new(false);
     /// The Start button is to be found pressed: only while `launch` runs its routine.
     static PRESSED: AtomicBool = AtomicBool::new(false);
+    /// The window being filled is the box of a match that is lost.
+    static ON_DEFEAT: AtomicBool = AtomicBool::new(false);
+    /// The window being filled is the match's menu.
+    static ON_PAUSE: AtomicBool = AtomicBool::new(false);
+    /// Quit to Menu was pressed there: until the game goes on, which it does at once.
+    static QUITS: AtomicBool = AtomicBool::new(false);
     static HOOKS: Mutex<Vec<W2rHandle>> = Mutex::new(Vec::new());
+    /// The hook on the way to another state, and whether it was put in anew since.
+    static STATE_HOOK: Mutex<Option<W2rHandle>> = Mutex::new(None);
+    static MOVED: AtomicBool = AtomicBool::new(false);
+    /// The mission that is begun again: its briefing is next.
+    static AGAIN: Mutex<Option<Mission>> = Mutex::new(None);
     static GAME: Mutex<Option<Game>> = Mutex::new(None);
     static MENU: Mutex<Menu> = Mutex::new(EMPTY);
-    const EMPTY: Menu = Menu { screen: Screen::Games, list: List { picked: None, from: None, pulled: None }, drag: None, shown: None, since: None, leaves: None, pending: None, started: None, last: None };
+    const EMPTY: Menu = Menu { screen: Screen::Games, list: List { picked: None, from: None, pulled: None }, drag: None, shown: None, since: None, leaves: None, started: None, last: None };
 
     /// The textures made so far, for as long as the game runs: by picture, where the game's texture is,
     /// or nothing where it would not make one.
@@ -657,8 +744,6 @@ mod game {
         since: Option<std::time::Instant>,
         /// The mission to start once the game's own background is back.
         leaves: Option<Mission>,
-        /// The mission to start, and whether the screen for custom scenarios has been up a frame.
-        pending: Option<(Mission, bool)>,
         /// The mission started from here last, until its match has begun.
         started: Option<Mission>,
         /// The same, until the player starts another match himself: a mission begun again counts as well.
@@ -719,7 +804,6 @@ mod game {
                 place: core::mem::transmute::<usize, PlaceFn>(at("OverrideNextRect")?),
                 grey_begin: core::mem::transmute::<usize, ContextFn>(at("DisableBegin")?),
                 grey_end: core::mem::transmute::<usize, ContextFn>(at("DisableEnd")?),
-                end_window: core::mem::transmute::<usize, ContextFn>(at("EndCurrentWindow")?),
                 words: core::mem::transmute::<usize, WordsFn>(at("LookupLocalized")?),
                 to_state: core::mem::transmute::<usize, StateFn>(at("TransitionGameState")?),
                 check_map: core::mem::transmute::<usize, CheckMapFn>(at("ValidateMapFile")?),
@@ -729,6 +813,8 @@ mod game {
                 setup: at("PendingGameSetup")? as *mut u8,
                 map_path: at("SelectedMapPath")? as *mut u8,
                 map_id: at("SelectedMapId")? as *mut u16,
+                no_objectives: at("HudNoObjectives")? as *mut u8,
+                state: at("GameStateCurrent")? as *const u16,
             })
         }
     }
@@ -762,23 +848,61 @@ mod game {
             }
         }
         // without this one the menus work, and a mission started by hand goes by that screen's choices
-        let by_hand = match crate::reads::hook(h, "TransitionGameState", state_hook as StateFn as *mut c_void, &NEXT_STATE) {
+        let by_hand = match hook_state(h) {
+            Ok(()) => String::new(),
+            Err(why) => format!("; a mission started from Custom Scenario goes by the choices there, and one begun again has no briefing: could not hook TransitionGameState: {why}"),
+        };
+        // without this one the main menu is seen for a moment after a victory
+        let direct = match crate::reads::hook(h, "MainMenuScreen", main_menu_hook as ScreenFn as *mut c_void, &NEXT_MAIN) {
             Ok(handle) => {
                 lock(&HOOKS).push(handle);
                 String::new()
             }
-            Err(why) => format!("; a mission started from Custom Scenario goes by the choices there: could not hook TransitionGameState: {why}"),
+            Err(why) => format!("; the main menu is seen for a moment after a victory: could not hook MainMenuScreen: {why}"),
         };
         let pictures = if game.pictures.is_some() { "" } else { "; without pictures, since a routine they need is not where this version knows it" };
-        Some(Ok(format!("menu: Main Menu > Campaign asks for Warcraft I or Warcraft II{pictures}{by_hand}")))
+        let back = crate::w2back::begins();
+        Some(Ok(format!("menu: Main Menu > Campaign asks for Warcraft I or Warcraft II{pictures}{by_hand}{direct}; {back}")))
+    }
+
+    fn hook_state(h: &W2rHost) -> Result<(), &'static str> {
+        let handle = crate::reads::hook(h, "TransitionGameState", state_hook as StateFn as *mut c_void, &NEXT_STATE)?;
+        *lock(&STATE_HOOK) = Some(handle);
+        Ok(())
+    }
+
+    fn unhook_state(h: &W2rHost) -> bool {
+        let Some(handle) = lock(&STATE_HOOK).take() else { return false };
+        if unsafe { (h.hook_remove)(h.token, handle) } != W2R_OK {
+            *lock(&STATE_HOOK) = Some(handle);
+            return false;
+        }
+        // what needs this hook looks here whether it is in
+        NEXT_STATE.store(core::ptr::null_mut(), Ordering::Release);
+        true
+    }
+
+    /// The main menu is up for the first time, and every plugin is loaded: the newest hook is asked first.
+    fn first_in_line(h: &W2rHost) {
+        if MOVED.swap(true, Ordering::AcqRel) || !unhook_state(h) {
+            return;
+        }
+        if let Err(why) = hook_state(h) {
+            say(&format!("menu: a mission begun again has no briefing, and the defeat box no Quit to Menu: could not hook TransitionGameState again: {why}"));
+        }
     }
 
     /// Takes the hooks out.
     pub fn ends(h: &W2rHost) {
+        unhook_state(h);
+        MOVED.store(false, Ordering::Release);
+        *lock(&AGAIN) = None;
         for handle in lock(&HOOKS).drain(..).rev() {
             unsafe { (h.hook_remove)(h.token, handle) };
         }
         crate::room::ends();
+        crate::w2back::ends();
+        crate::campaign::goes_on(); // not to be done later
         *lock(&GAME) = None;
         *lock(&MENU) = EMPTY;
     }
@@ -795,15 +919,25 @@ mod game {
         mission.is_some() && lock(&MENU).last == mission
     }
 
-    /// The map's file: in the game's folder of maps, or in a folder in it.
+    /// The map's file: in the game's folder of maps, in a folder in it, or in a folder in one of those, so that
+    /// the port's maps can be sorted into folders.
     fn map_file(mission: Mission) -> Result<PathBuf, String> {
-        let name = format!("{}.pud", mission.map());
         let maps = crate::game_folder().ok_or("the game's folder could not be found")?.join("Maps");
-        let folders = std::fs::read_dir(&maps).map_err(|_| "the game's folder of maps could not be read")?;
-        let mut found: Vec<PathBuf> = folders.flatten().map(|entry| entry.path().join(&name)).chain([maps.join(&name)]).filter(|file| file.is_file()).collect();
+        let found = find_map(&maps, &format!("{}.pud", mission.map())).map_err(|_| "the game's folder of maps could not be read")?;
+        found.ok_or(format!("The map \"{}\" is not in the game's Maps folder.", mission.map()))
+    }
+
+    fn find_map(maps: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
+        let folders = |of: &Path| -> std::io::Result<Vec<PathBuf>> {
+            Ok(std::fs::read_dir(of)?.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect())
+        };
+        let mut all = folders(maps)?;
+        // one that cannot be read has none
+        let deeper: Vec<PathBuf> = all.iter().flat_map(|folder| folders(folder).unwrap_or_default()).collect();
+        all.extend(deeper);
+        all.push(maps.to_path_buf());
         // the same one every time, should there be two
-        found.sort();
-        found.into_iter().next().ok_or(format!("The map \"{}\" is not in the game's Maps folder.", mission.map()))
+        Ok(all.into_iter().map(|folder| folder.join(name)).filter(|file| file.is_file()).min())
     }
 
     /// A map's path as the game can take it.
@@ -821,7 +955,20 @@ mod game {
         if next.is_null() {
             return 0;
         }
-        let answer = unsafe { core::mem::transmute::<*mut c_void, ButtonFn>(next)(context, text) };
+        let next = unsafe { core::mem::transmute::<*mut c_void, ButtonFn>(next) };
+        // Continue in a briefing of Warcraft II's gets a way back beside it
+        let briefing = std::panic::catch_unwind(|| {
+            let game = (*lock(&GAME))?;
+            let tools = crate::w2back::Tools { place: game.place, words: game.words, to_state: game.to_state, button: game.button };
+            unsafe { crate::w2back::button(context, text, &tools, next) }
+        });
+        if let Ok(Some(answer)) = briefing {
+            return answer;
+        }
+        if let Ok(Some(answer)) = std::panic::catch_unwind(|| unsafe { defeat_button(context, text, next) }) {
+            return answer;
+        }
+        let answer = unsafe { next(context, text) };
         if answer & 0xFF == 0 || text.is_null() || !ON_THEIRS.load(Ordering::Acquire) {
             return answer;
         }
@@ -839,8 +986,58 @@ mod game {
         if back.unwrap_or(false) { 0 } else { answer }
     }
 
+    /// The game draws the button of its defeat box, on one of the port's maps or in a campaign: draws it and another below it,
+    /// and answers for it. For any other button there is no answer, and nothing was drawn.
+    ///
+    /// # Safety
+    ///
+    /// On the game's main thread, with the game's context and words, and `next` the button routine.
+    unsafe fn defeat_button(context: *mut c_void, text: *const c_char, next: ButtonFn) -> Option<u32> {
+        // without the hook on the way to another screen the second button could do nothing
+        if text.is_null() || !ON_DEFEAT.load(Ordering::Acquire) || NEXT_STATE.load(Ordering::Acquire).is_null() {
+            return None;
+        }
+        let game = (*lock(&GAME))?;
+        // the game's own Continue tells its campaigns from all else by this, too
+        let campaign = unsafe { game.no_objectives.read_volatile() } == 0;
+        if !campaign && !crate::swap::port_match() {
+            return None;
+        }
+        let answer = unsafe { with_quit(&game, context, text, next) };
+        if QUITS.load(Ordering::Acquire) {
+            say("menu: Quit to Menu is pressed after the defeat");
+        }
+        answer
+    }
+
+    /// The same once it is known to be that box.
+    unsafe fn with_quit(game: &Game, context: *mut c_void, text: *const c_char, next: ButtonFn) -> Option<u32> {
+        let word = |name: &CStr| {
+            let words = unsafe { (game.words)(name.as_ptr()) };
+            (!words.is_null()).then(|| unsafe { CStr::from_ptr(words) }.to_owned())
+        };
+        if word(c"defeat_btn")?.as_c_str() != unsafe { CStr::from_ptr(text) } {
+            return None;
+        }
+        let quit = word(c"quittomenu")?;
+        let put = |[x, y, w, h]: [f32; 4]| unsafe { (game.place)(context, x, y, w, h) };
+        put(DEFEAT_ROWS[0]);
+        let again = unsafe { next(context, text) };
+        put(DEFEAT_ROWS[1]);
+        let quits = unsafe { (game.button)(context, quit.as_ptr()) } & 0xFF != 0;
+        if again & 0xFF != 0 || !quits {
+            return Some(again);
+        }
+        QUITS.store(true, Ordering::Release);
+        Some(1)
+    }
+
     /// The game goes from one of its screens to another, or to a match.
     unsafe extern "C" fn state_hook(state: i32) {
+        // told that Restart is pressed, the game goes to the defeat's score screen
+        let quits = QUITS.swap(false, Ordering::AcqRel) && state & 0xFFFF == STATE_DEFEAT;
+        let state = if quits { STATE_MENU } else { state };
+        let state = std::panic::catch_unwind(|| (*lock(&GAME)).map_or(state, |game| unsafe { begins_again(&game, state) })).unwrap_or(state);
         // the routine looks at the lower half only
         if state & 0xFFFF == STATE_MATCH && ON_CUSTOM.swap(false, Ordering::AcqRel) && !PRESSED.load(Ordering::Acquire) {
             let _ = std::panic::catch_unwind(|| {
@@ -856,6 +1053,44 @@ mod game {
         }
     }
 
+    /// Where the game goes instead, should this be a way to begin a mission of the campaign again.
+    ///
+    /// # Safety
+    ///
+    /// On the game's main thread, with the places in `game` the game's own.
+    unsafe fn begins_again(game: &Game, asked: i32) -> i32 {
+        let now = i32::from(unsafe { game.state.read_volatile() });
+        let before = *lock(&AGAIN);
+        let in_menu = ON_PAUSE.load(Ordering::Acquire);
+        let (to, again) = goes(now, asked & 0xFFFF, in_menu, before, || unsafe { played(game) });
+        *lock(&AGAIN) = again;
+        if now == STATE_MATCH && crate::swap::port_match() {
+            say(&format!("menu: the match is left for state {}{}, and goes to {to}; to begin again: {again:?}", asked & 0xFFFF, if in_menu { " from its menu" } else { "" }));
+        }
+        if now == STATE_DEFEAT && to == STATE_MENU && again.is_some() {
+            // the main menu would clear it next; the loader then sees no map that it would start again
+            unsafe { game.no_objectives.write_volatile(0) };
+        }
+        if to == asked & 0xFFFF { asked } else { to }
+    }
+
+    /// The mission that is played, if it was started from the port's screens.
+    unsafe fn played(game: &Game) -> Option<Mission> {
+        let mission = unsafe { chosen(game) }.filter(|_| crate::swap::port_match());
+        mission.filter(|_| from_menu(mission))
+    }
+
+    /// The mission whose map is chosen, or is played.
+    unsafe fn chosen(game: &Game) -> Option<Mission> {
+        let text = |from: *const u8, room: usize| {
+            let bytes = unsafe { core::slice::from_raw_parts(from, room) };
+            String::from_utf8_lossy(bytes.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
+        };
+        // one of the game's own maps has a number, and the path is then another map's
+        let number = unsafe { game.map_id.read_unaligned() };
+        Mission::of_map(&crate::logic::held(number, || text(game.map_path, MAP_PATH_ROOM)))
+    }
+
     /// The player has pressed Start on the screen for custom scenarios, and the game has just put his
     /// choices there into the match's setup. If the map is one of the missions, they give way to what the map has.
     ///
@@ -867,11 +1102,7 @@ mod game {
             let mut menu = lock(&MENU);
             (menu.started, menu.last) = (None, None);
         }
-        let text = |from: *const u8, room: usize| {
-            let bytes = unsafe { core::slice::from_raw_parts(from, room) };
-            String::from_utf8_lossy(bytes.split(|b| *b == 0).next().unwrap_or_default()).into_owned()
-        };
-        let mission = Mission::of_map(&text(game.map_path, MAP_PATH_ROOM))?;
+        let mission = unsafe { chosen(game) }?;
         unsafe { as_the_map_has_it(game) };
         Some(mission)
     }
@@ -895,18 +1126,26 @@ mod game {
             return answer;
         }
         ON_THEIRS.store(false, Ordering::Release);
+        ON_PAUSE.store(answer != 0 && unsafe { CStr::from_ptr(name) } == c"pause_menu", Ordering::Release);
+        ON_DEFEAT.store(answer != 0 && unsafe { CStr::from_ptr(name) } == c"defeat", Ordering::Release);
+        if let Some(h) = crate::host() {
+            crate::music::tick(h);
+        }
+        crate::w2back::window(unsafe { CStr::from_ptr(name) }.to_bytes(), w, answer != 0);
+        crate::musicrow::window(unsafe { CStr::from_ptr(name) }.to_bytes());
+        crate::savelist::window(unsafe { CStr::from_ptr(name) }.to_bytes());
         let ours = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match unsafe { CStr::from_ptr(name) }.to_bytes() {
             b"main_menu" => {
-                ON_CUSTOM.store(false, Ordering::Release);
+                if let Some(h) = crate::host() {
+                    first_in_line(h);
+                }
                 main_menu();
-                let mut menu = lock(&MENU);
-                (menu.screen, menu.list, menu.drag, menu.shown, menu.pending, menu.leaves) = (Screen::Games, List::default(), None, None, None, None);
-                false
+                answer != 0 && unsafe { leads_on() }.is_some()
             }
             b"campaign_select" if answer != 0 => campaign_window(context, w),
             b"custom_scenario" if answer != 0 => {
                 ON_CUSTOM.store(true, Ordering::Release);
-                custom_window(context)
+                false
             }
             _ => false,
         }));
@@ -914,17 +1153,74 @@ mod game {
         if ours.unwrap_or(false) { 0 } else { answer }
     }
 
+    /// The game is about to draw its main menu. Where that only lies on the way to another screen, nothing
+    /// of it is drawn, and the next frame is that screen's.
+    unsafe extern "C" fn main_menu_hook() {
+        let led = std::panic::catch_unwind(|| {
+            let Some(screen) = (unsafe { leads_on() }) else { return false };
+            main_menu();
+            lock(&MENU).screen = screen;
+            if let Some(game) = *lock(&GAME) {
+                unsafe { game.no_objectives.write_volatile(0) };
+            }
+            if let Some(h) = crate::host() {
+                // the main menu would have started its song
+                crate::music::instead_of_the_main_menu(h, if let Screen::Briefing(mission) = screen { Some(mission.side) } else { None });
+            }
+            true
+        });
+        let next = NEXT_MAIN.load(Ordering::Acquire);
+        if !led.unwrap_or(false) && !next.is_null() {
+            unsafe { core::mem::transmute::<*mut c_void, ScreenFn>(next)() }
+        }
+    }
+
+    /// Whether the main menu is only on the way: to the briefing of a mission that is begun again; after a mission
+    /// of the campaign that was won to the next one's briefing, or after the last to the side's missions; and from a briefing of Warcraft II's that was left to
+    /// its missions, from where Previous leads to Warcraft II's campaigns. If so, goes there.
+    ///
+    /// # Safety
+    ///
+    /// On the game's main thread, in the main menu's state.
+    unsafe fn leads_on() -> Option<Screen> {
+        let game = (*lock(&GAME))?;
+        let screen = if unsafe { crate::w2back::main_menu() } {
+            Screen::Theirs
+        } else {
+            // both are told once
+            let (again, after) = (lock(&AGAIN).take(), crate::campaign::goes_on());
+            let screen = again.map(Screen::Briefing).or(after.map(follows))?;
+            say(&format!("menu: {} on to {screen:?}", if again.is_some() { "to begin again" } else { "after the victory" }));
+            unsafe { (game.to_state)(STATE_CAMPAIGN) };
+            screen
+        };
+        lock(&MENU).screen = screen;
+        Some(screen)
+    }
+
     /// The main menu is up: no match is played, no briefing is read, and what the next screens
     /// and the next match need is made ready.
     fn main_menu() {
+        ON_CUSTOM.store(false, Ordering::Release);
+        {
+            let mut menu = lock(&MENU);
+            (menu.screen, menu.list, menu.drag, menu.shown, menu.leaves) = (Screen::Games, List::default(), None, None, None);
+        }
         crate::swap::match_ends();
         crate::room::stops();
         aloud(None);
+        music(crate::music::Screen::Menu);
         if let Some(line) = crate::host().and_then(crate::naming::ready) {
             say(&line);
         }
         if lock(&GAME).is_some_and(|game| game.pictures.is_some()) {
             crate::art::want(Group::Signs);
+        }
+    }
+
+    fn music(screen: crate::music::Screen) {
+        if let Some(h) = crate::host() {
+            crate::music::screen(h, screen);
         }
     }
 
@@ -951,8 +1247,7 @@ mod game {
             (menu.screen, menu.list, menu.leaves.take())
         };
         if let Some(mission) = leaves {
-            lock(&MENU).pending = Some((mission, false));
-            unsafe { (game.to_state)(STATE_CUSTOM) };
+            start(&game, mission);
         }
         if screen == Screen::Theirs {
             ON_THEIRS.store(true, Ordering::Release);
@@ -976,6 +1271,11 @@ mod game {
             _ => None,
         };
         aloud(briefing);
+        music(match briefing {
+            Some(mission) => crate::music::Screen::Briefing(mission.side),
+            None if leaves.is_none() => crate::music::Screen::Menu,
+            None => crate::music::Screen::Match,
+        });
         // the film goes where the still picture of the room is, which is not drawn over it
         let films = match briefing.filter(|_| parts.iter().any(|part| matches!(part, Part::Picture(_, Picture::Room(_))))) {
             Some(mission) => unsafe { crate::room::plays(mission.side) },
@@ -1262,37 +1562,14 @@ mod game {
         Some(ours)
     }
 
-    /// The screen for custom scenarios has begun its window. With a mission to start it is left
-    /// alone for one frame, in which the game sets it up, and in the next the mission is started.
-    fn custom_window(context: *mut c_void) -> bool {
-        let mission = {
-            let mut menu = lock(&MENU);
-            match menu.pending {
-                None => return false,
-                Some((mission, false)) => {
-                    menu.pending = Some((mission, true));
-                    return false;
-                }
-                Some((mission, true)) => {
-                    menu.pending = None;
-                    mission
-                }
-            }
-        };
-        let Some(game) = *lock(&GAME) else { return false };
-        match map_path(mission).and_then(|path| unsafe { launch(&game, mission, &path) }) {
+    /// Starts a mission. If that cannot be, its briefing stays.
+    fn start(game: &Game, mission: Mission) {
+        match map_path(mission).and_then(|path| unsafe { launch(game, mission, &path) }) {
             Ok(()) => {
                 let mut menu = lock(&MENU);
                 (menu.started, menu.last) = (Some(mission), Some(mission));
-                drop(menu);
-                // told the window is empty, this screen of the game's does not end it
-                unsafe { (game.end_window)(context) };
-                true
             }
-            Err(why) => {
-                say(&format!("menu: {} could not be started: {why}", mission.name()));
-                false
-            }
+            Err(why) => say(&format!("menu: {} could not be started: {why}", mission.name())),
         }
     }
 
@@ -1300,7 +1577,7 @@ mod game {
     ///
     /// # Safety
     ///
-    /// On the game's main thread, on the screen for custom scenarios after its first frame.
+    /// On the game's main thread, on one of the game's screens before a match.
     unsafe fn launch(game: &Game, mission: Mission, path: &CStr) -> Result<(), String> {
         unsafe {
             if (game.check_map)(path.as_ptr()) & 0xFF == 0 {
@@ -1336,6 +1613,25 @@ mod game {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn a_map_is_found_in_a_folder_in_the_ports_folder() {
+            let maps = std::env::temp_dir().join(format!("w1r-maps-{}", std::process::id()));
+            let campaign = maps.join("0 port").join("Campaign");
+            std::fs::create_dir_all(campaign.join("deeper")).unwrap();
+            std::fs::write(campaign.join("W1 human01.pud"), "").unwrap();
+            std::fs::write(campaign.join("deeper").join("W1 human02.pud"), "").unwrap();
+            std::fs::write(maps.join("W1 human03.pud"), "").unwrap();
+            let find = |name: &str| find_map(&maps, name).unwrap();
+            let found = [find("W1 human01.pud"), find("W1 human02.pud"), find("W1 human03.pud")];
+            // with two of them it is still one
+            std::fs::write(maps.join("0 port").join("W1 human01.pud"), "").unwrap();
+            let both = find("W1 human01.pud");
+            std::fs::remove_dir_all(&maps).unwrap();
+            assert_eq!(found, [Some(campaign.join("W1 human01.pud")), None, Some(maps.join("W1 human03.pud"))]);
+            assert!(both.is_some());
+            assert!(find_map(&maps, "W1 human01.pud").is_err());
+        }
 
         /// The routine for a picture is at one known place in each game program there is here.
         #[test]
@@ -1412,7 +1708,7 @@ mod game {
         #[test]
         fn a_mission_is_set_up_as_the_map_has_it() {
             let mut setup = MATCH.lock().unwrap();
-            let (mut path, mut id) = ([0xAAu8; MAP_PATH_ROOM], 7u16);
+            let (mut path, mut id, mut flag, mut now) = ([0xAAu8; MAP_PATH_ROOM], 7u16, 1u8, 7u16);
             let mut game = Game {
                 label,
                 story,
@@ -1423,7 +1719,6 @@ mod game {
                 place,
                 grey_begin: nothing,
                 grey_end: nothing,
-                end_window: nothing,
                 words,
                 to_state: state,
                 check_map: no,
@@ -1433,6 +1728,8 @@ mod game {
                 setup: setup.as_mut_ptr(),
                 map_path: path.as_mut_ptr(),
                 map_id: &mut id,
+                no_objectives: &mut flag,
+                state: &raw const now,
             };
             let mission = Mission { side: Side::Orc, number: 3 };
             assert!(unsafe { launch(&game, mission, c"C:\\Maps\\W1 orc03.pud") }.is_err());
@@ -1455,11 +1752,58 @@ mod game {
             assert_eq!(unsafe { player_starts(&game) }, Some(mission));
             assert_eq!((&setup[8..12], setup[0xEC], setup[0xF0]), (&[0; 4][..], 0, 2));
             assert!(!from_menu(Some(mission)));
+            // one of the game's own maps, with the path of the match before still there
+            id = 0x53CD;
+            game.map_id = &mut id;
+            chosen(&mut setup);
+            assert_eq!(unsafe { player_starts(&game) }, None);
+            assert_eq!((&setup[8..12], setup[0xEC], setup[0xF0]), (&[7; 4][..], 3, 1));
+            id = 0;
+            game.map_id = &mut id;
             // any other map is as it was chosen
             path[..14].copy_from_slice(b"C:\\Maps\\a.pud\0");
             chosen(&mut setup);
             assert_eq!(unsafe { player_starts(&game) }, None);
             assert_eq!((&setup[8..12], setup[0xEC], setup[0xF0]), (&[7; 4][..], 3, 1));
+
+            // the defeat box: Restart as it was, and a second button that leads to the main menu instead
+            use core::sync::atomic::AtomicI32;
+            static DOWN: AtomicI32 = AtomicI32::new(0);
+            static WENT: AtomicI32 = AtomicI32::new(0);
+            unsafe extern "C" fn itself(name: *const c_char) -> *const c_char {
+                name
+            }
+            /// 1: Restart is pressed; 2: the other.
+            unsafe extern "C" fn box_button(_: *mut c_void, text: *const c_char) -> u32 {
+                let number = if unsafe { CStr::from_ptr(text) } == c"defeat_btn" { 1 } else { 2 };
+                0xAB00 | u32::from(DOWN.load(Ordering::Relaxed) == number)
+            }
+            unsafe extern "C" fn goes_to(state: i32) {
+                WENT.store(state, Ordering::Relaxed);
+            }
+            (game.words, game.button) = (itself, box_button);
+            let none = core::ptr::null_mut();
+            let before = NEXT_STATE.swap(goes_to as StateFn as *mut c_void, Ordering::AcqRel);
+            assert_eq!(unsafe { with_quit(&game, none, c"Continue".as_ptr(), box_button) }, None);
+            // (the button, whether the box is told it was pressed, and where the game's 7 then leads)
+            for (down, told, to) in [(0, 0, 7), (1, 1, 7), (2, 1, 4), (1, 1, 7)] {
+                DOWN.store(down, Ordering::Relaxed);
+                assert_eq!(unsafe { with_quit(&game, none, c"defeat_btn".as_ptr(), box_button) }.map(|answer| answer & 0xFF), Some(told));
+                unsafe { state_hook(STATE_DEFEAT) };
+                assert_eq!(WENT.load(Ordering::Relaxed), to, "button {down}");
+            }
+            NEXT_STATE.store(before, Ordering::Release);
+
+            // after the defeat the loader is to see no map to start again; in the match the flag stays
+            ON_PAUSE.store(false, Ordering::Release);
+            for (at, asked, again, to, left) in [(7, 4, Some(mission), 4, 0), (7, 4, None, 4, 1), (5, 3, Some(mission), 4, 1), (5, 3, None, 3, 1), (3, 7, None, 7, 1), (3, 12, None, 12, 1), (3, 5, None, 5, 1)] {
+                (flag, now) = (1, at);
+                (game.no_objectives, game.state) = (&mut flag, &raw const now);
+                *lock(&AGAIN) = again;
+                // no match on a map of the port's is played here, so nothing begins again by itself
+                assert_eq!(unsafe { begins_again(&game, asked) }, to, "{at} to {asked}");
+                assert_eq!((unsafe { game.no_objectives.read() }, lock(&AGAIN).take()), (left, again), "{at} to {asked}");
+            }
         }
     }
 }
@@ -1494,6 +1838,52 @@ mod tests {
         assert!(!goes_back(true, false, b"Zurueck", b"Zurueck"), "not pressed");
         assert!(!goes_back(false, true, b"Zurueck", b"Zurueck"), "another screen's");
         assert!(!goes_back(true, true, b"", b""));
+    }
+
+    /// Each way the game, the loader and other plugins have to begin a map again, from state to state.
+    #[test]
+    fn a_mission_begun_again_has_its_briefing() {
+        let asks = |in_menu: bool, played: Option<Mission>, asked: &[(i32, i32)]| {
+            let (mut again, mut went) = (None, Vec::new());
+            for (now, to) in asked {
+                let (to, next) = goes(*now, *to, in_menu, again, || played);
+                again = next;
+                went.push(to);
+            }
+            (went, again)
+        };
+        let way = |played, asked: &[(i32, i32)]| asks(false, played, asked);
+        let first = Some(FIRST);
+        // the defeat box's Restart or a surrender, then Continue: as the game has it, and with the loader, which
+        // makes 5 of the 4, so that the game asks for the match next
+        assert_eq!(way(first, &[(3, 7), (7, 4)]), (vec![7, 4], first));
+        assert_eq!(way(first, &[(3, 7), (7, 4), (5, 3)]), (vec![7, 4, 4], first));
+        // Restart in the match; and where a plugin makes 5 of a 7, no score screen
+        assert_eq!(way(first, &[(3, 12)]), (vec![4], first));
+        assert_eq!(way(first, &[(3, 7), (5, 3)]), (vec![7, 4], first));
+        // and with the loader, which has Restart ask for the map's loading (seq 492)
+        assert_eq!(asks(true, first, &[(3, 5)]), (vec![4], first));
+        assert_eq!(asks(true, first, &[(3, 12)]), (vec![4], first));
+        // out of the same menu to the main menu or to Windows, and a surrender
+        for (other, again) in [(4, None), (2, None), (7, first)] {
+            assert_eq!(asks(true, first, &[(3, other)]), (vec![other], again));
+        }
+        assert_eq!(asks(true, None, &[(3, 5), (5, 3)]), (vec![5, 3], None));
+        // a saved game that is loaded is played on
+        assert_eq!(way(first, &[(3, 5), (5, 3)]), (vec![5, 3], None));
+        // a saved game is loaded, the match is won, or left for the menu or for Windows
+        for other in [5, 6, 4, 2] {
+            assert_eq!(way(first, &[(3, other)]), (vec![other], None));
+        }
+        // Warcraft II's missions, other maps, and a mission started by hand go as they always did
+        assert_eq!(way(None, &[(3, 7), (7, 5), (5, 3), (3, 12), (12, 5), (5, 3), (3, 5), (5, 3)]), (vec![7, 5, 3, 12, 5, 3, 5, 3], None));
+    }
+
+    #[test]
+    fn a_victory_leads_to_the_next_briefing() {
+        use crate::campaign::After;
+        assert_eq!(follows(After::Mission(FIRST)), Screen::Briefing(FIRST));
+        assert_eq!(follows(After::All(Side::Orc)), Screen::Missions(Side::Orc));
     }
 
     #[test]

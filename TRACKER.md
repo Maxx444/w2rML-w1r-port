@@ -1,6 +1,6 @@
 # Build tracker
 
-Where the Warcraft I port stands, as a checklist. Last updated 2027-01-01 (UTC).
+Where the Warcraft I port stands, as a checklist. Last updated 2027-01-02 (UTC).
 
 **Dates.** From 2026-11-30 on, every date written into this file is the UTC date. Dates before
 that are the local date of whoever wrote the entry and were left as they are; for work done in
@@ -10,6 +10,10 @@ A box is ticked only when the thing was **seen working**, and the line says how:
 means played in Warcraft II Remastered, "by the tool" means checked by reading files back.
 The plan behind the phases is in `docs/plan/warcraft-1-port-plan.md`; the evidence for each item
 is in `docs/formats.md` and `docs/phase0-findings.md`.
+
+## 0.21.1 checkpoint
+
+[Release notes and test evidence](docs/release-0.21.1.md). The Save and Load report was sent on 2027-01-02. Keep the tracker enabled pending a reply and a verified fix.
 
 ## At a glance
 
@@ -22,7 +26,7 @@ The 71 are 24 campaign missions, 42 custom maps, 4 demo levels and 1 test level.
 with several possible starts gives one map per start, which is how 71 levels make 187 maps.
 By tileset: 27 forest, 26 swamp, 18 dungeon. All 45 fan levels are forest.
 
-## Tested and not tested (2027-01-01, plugin 0.18.3 installed)
+## Tested and not tested (2027-01-02, plugin 0.21.1 installed)
 
 On the test copy, single player, game build 1.0.2.3117. "Seen" is what Maxx444 saw or the match logs show.
 All tests and the lint check of the three crates pass; that says nothing of how it looks in the game.
@@ -36,6 +40,18 @@ All tests and the lint check of the three crates pass; that says nothing of how 
 | Goals: leave one building (Orc 6), Lothar (Human 4), Garona (Orc 8), a dungeon's exit | **not tested** |
 | The objective lines' words | seen, 0.6.1 |
 | An objective turns green | **not tested**, 0.12.0 |
+| The objectives always at the top left in a match (seq 350) | works, 0.19.0 (2027-01-01, Maxx444's picture of Human 1) |
+| Back from Warcraft II's own briefing to its mission list (seq 350) | works, 0.19.0 (2027-01-01, by the logs, Human) |
+| Warcraft I's music (seq 350) | heard in matches, both versions, 0.19.1 (2027-01-02, Maxx444). **Silent in the menus** (Maxx444, seq 405), and by the same cause in the port's briefings; mended in 0.19.2, **works** (2027-01-02, Maxx444, seq 432). After a victory, and the Music Volume: **not confirmed** |
+| The choice in the game's own list, and no Warcraft II song in between (seq 365) | works in a match, 0.19.1 (2027-01-02, Maxx444) |
+| After a victory on to the next mission's briefing (seq 407) | works, 0.19.2 (2027-01-02, Maxx444, seq 432; by the log Orc 1, then Orc 2's briefing). After the twelfth mission: **not tested** |
+| No other screen between briefing and match, and between victory and briefing (seq 432, 446) | by the logs both work in 0.20.0 (2027-01-02: Orc 2 from its briefing, and on to Orc 3's after the victory); how it looks: **not confirmed** |
+| A Warcraft II mission after one of the port's maps (seq 463) | **broken up to 0.20.0**: the port's pictures on it, and a crash. Mended in 0.20.1, **works** (2027-01-02, Maxx444, seq 482: Orc 3, then Warcraft II's Orc 4) |
+| Quit to Menu in the defeat box; no loading picture after Previous (seq 463) | both **work**, 0.20.1 (2027-01-02, Maxx444, seq 482) |
+| A mission begun again has its briefing (seq 482, 492) | after a defeat **works**, 0.20.2 (2027-01-02, Maxx444). From Restart in the match's menu and from Alt+R it was **broken**: the map was loaded again. Mended in 0.21.0, **confirmed on 0.21.1** (seq 601) |
+| Quit to Menu and Restart in Warcraft II's defeat box (seq 482) | both **work**, 0.20.2 (2027-01-02, Maxx444) |
+| A saved game of one of the port's maps (seq 492, 495) | the match goes on, and no briefing before it: **works**, 0.20.2 (2027-01-02, Maxx444). Its tiles were **wrong** and its units Warcraft II's. Mended in 0.21.0, **confirmed on 0.21.1** (seq 601) |
+| Five entries in the list "Music Version", with Random (seq 493, 497 to 502) | Switching back works. Random can retain the previous race after loading a save. Single-song repeats still need testing. |
 | Campaign progress and lock | Human 1, 2 and 3 counted as won and Human 4 is next (by the logs, 2027-01-01); Human 3 was shown as locked before, 0.10.0. Reset: **not tested** |
 | The briefing over the map, Alt+B, other languages | **not confirmed** |
 | The briefing before a match as in Warcraft I: moving room, rising text, Continue, Back | **the room moves, seen by Maxx444**, 0.18.3 (2027-01-01); by the logs both rooms, 60 frames a second, and Back. Continue started Human 4 in 0.18.1, before the film played; with the film: **not tested**. How the text looks at its end: **not confirmed** |
@@ -1422,6 +1438,104 @@ Maps:
             - The log says how many frames the film was shown for
             - Codex: that the film is really seen can only be told in the game
             - Tests and lint pass. Kept in `out/plugin/built-0.18.3`, sha256 `dbd6ac5b...a9a139fa`
+          - [ ] **0.19.0: goals in the match, a way back from Warcraft II's briefings, Warcraft I's music (seq 350). Built and installed 2027-01-01 (Maxx444: yes, seq 363). Seen in the game the same day (seq 365).**
+            - Goals (`hudlines.rs`): a map started as a custom scenario carries a flag against the lines; it is lifted
+              for the moment they are drawn and put back at once
+            - Way back (`w2back.rs`): "Previous" beside Continue. The game ends the briefing as it always does, loads no
+              map, and goes to that campaign's missions
+            - Music (`music.rs`): through the Mod Loader's own calls for music, so the Music Volume should hold; the choice is
+              on the Sound page. Songs are linked from the player's own
+              Warcraft I, which takes no room (Maxx444, seq 361); copied only from another drive
+            - To see in the game: whether the volume holds, whether the first loading of each song makes the game stop
+              for a moment, how much room the loader's made songs take, and whether the briefing changes the song at once
+            - Grok's review (seq 356, `out/plugin/review-0.19.0-answer.md`): one fault named, in the way back; checked in the
+              game's code and not so: the leave is only queued while a match is running, and before one it is done at once
+            - Tests and lint pass. Kept in `out/plugin/built-0.19.0`, sha256 `802f0451...44181715`
+          - [ ] **0.19.1: the music is chosen in the game's own list (seq 365). Built 2027-01-01, installed 2027-01-02 (Maxx444: yes, seq 402). Works in a match; the menus are silent with Warcraft I's (seq 405).**
+            - "Music Version" gets Warcraft I Remastered and Warcraft I Classic (`musicrow.rs`); the plugin's own two rows are gone
+            - Mended: between two versions Warcraft II's song was heard for about two seconds; now the song before goes on
+            - Mended: after a change during a match only one song was heard until its end
+            - 0.19.0 as measured: unpacking a song takes 0.05 to 0.4 seconds, once; the loader keeps about 360 MB for Remastered
+            - Tests and lint pass. Kept in `out/plugin/built-0.19.1`, sha256 `1c8ffe98...e50ff7ec`
+            - Codex's review, round 1 (seq 401): nothing that must be mended. Open: a hook that could not be taken out
+              again is kept but not reported as such
+          - [x] **0.21.1: the log says what the Load and Save menus list (seq 527 to 535). Built and installed 2027-01-02 (Maxx444: yes, seq 550), reproduced with Hotkeys on and off.** Looking
+            only: Maxx444 does not want the mending in the port's plugin (seq 535)
+            - Found in the game's code (3117): `004DD910` reads the folder, and only the buttons lead to it (`00530DA0` for Load,
+              `005450C0` for Save). The keys go by `00543F70`, which opens the menu and nothing else. So a list opened by its key before any
+              button was used is empty. Neither Save Game Fix nor Hotkeys does it. Each button populated only its own list in the two trials
+            - With an empty list the game does not ask before it writes over a saved game of the same name: it looks for the name in the list only
+            - `savelist.rs`: how the menu was opened, the names listed and in the folder, and what is new once it is closed
+            - Second build (seq 544): each new list as well, with where it came from and the names before and after. The refresh has no name with the
+              loader, so it is not hooked; a new list has a new address, and that is watched with every window. Read only
+            - Codex's review of the first build (seq 543): nothing in the way. Of the second (seq 547): the log gave conclusions as facts. Third
+              build: "seen", "probably" and "unknown" are told apart; passed (seq 549)
+          - [ ] **0.21.0: Restart in the match leads to the briefing; saved games have Warcraft I's tiles and units; Random music
+            (seq 492, 493, 495). Built and installed 2027-01-02 (Maxx444: yes, seq 524), follow-up testing on 0.21.1 above.**
+            - Restart and Alt+R: 0.20.2 waited for the old setup screen's state. But the loader changes that button ("patched
+              Restart Scenario to restart the map" in its log), so it asks for the map's loading, as a saved game does. Not Hotkeys'
+              doing. Now the two are told apart by the window: Restart is in `pause_menu`, a saved game in `load_menu` (`goes` in `menu.rs`).
+              The log has a line each time such a match is left
+            - Saved games: they had the port's three tables with Warcraft II's pictures. The game takes the map's number and path out of the
+              saved game first of all (`004AA9F0`), before the tables (`004EB560`), so a saved game is now decided like a new match (`swap.rs`).
+              Sounds, names and Quit to Menu after a defeat come with it. The open point of 0.4.0 about a saved game of another map is settled by this
+            - The briefing box over the map no longer comes up after a load; it did where three quarters of the units still stood in their places
+            - "Music Version" has five entries in this order (seq 497 to 502): Classic and Remastered, which are Warcraft II's and keep
+              the game's names, Warcraft I Classic, Warcraft I Remastered, Random (`musicrow.rs`). Random is the four versions with the same chance: the loader gets the 12 songs of the
+              player's race for a match (seq 511), or four for another screen, and shuffles or picks; for a song of Warcraft II's the version is drawn when the game opens the
+              file (`_r.WAV` or `_opl.WAV`, `drawn` in `music.rs`). The game's setting is not touched. Its word for Random is used
+            - With one version of Warcraft I's picked a match has the song Warcraft I gives it (seq 514). Checked in all 24 level files (C8h: Humans
+              2, 3, 4 in turn, Orcs 5, 6, 7) and in its program (`004E5F58`): a mission has that one, a custom map one of the six by chance, and it
+              repeats. Warcraft II's own games with Warcraft I's music keep all six. To be heard: that a single song begins again at its end
+            - Not covered: a map that was moved to another folder after the game was saved has Warcraft II's terrain
+            - No new files. Tests and lint pass. Kept in `out/plugin/built-0.21.0`, sha256 `ee6bf744...0722abd4`. Codex's review, round 1 (seq 522): no blocker; what is left is for the game test
+          - [ ] **0.20.2: a mission begun again leads to its briefing, as in Warcraft II's campaigns; Quit to Menu in the
+            defeat box of Warcraft II's campaigns too (seq 482). Built and installed 2027-01-02 (Maxx444: yes, seq 488), seen in the game the same day: works after a defeat, not from Restart in the match (0.21.0).**
+            - Why the map began again at once: for a map that is not of its campaigns the game itself goes from the score
+              screen to the main menu. The loader (2.390.0, `nextscenario: starting again` in its log) turns that into
+              loading the same map again. Restart in the match asks for a state of the old setup screen, which the
+              Hotkeys plugin turns into the same
+            - Now every one of these ways ends at the main menu's state, and the hook that leads on after a victory opens
+              the briefing (`goes`, `begins_again` in `menu.rs`). Loading a saved game in a match, Warcraft II's missions, other maps and
+              missions started by hand go as before
+            - The hook on `TransitionGameState` is put in anew at the first main menu, to be asked before Hotkeys: that one
+              would keep the setup of the match and put it back into the next map
+            - Not covered: a mission played from a game saved before Warcraft II was last started is loaded again at once
+            - No new files. Tests and lint pass. Kept in `out/plugin/built-0.20.2`, sha256 `8d831557...41c60630`. Codex's review, round 1 (seq 486): nothing that must be mended; whether the hook then comes before Hotkeys' is for the game test
+          - [x] **0.20.1: Warcraft II's missions keep their own pictures; Quit to Menu after a defeat; no loading
+            picture after Previous (seq 463). Built and installed 2027-01-02 (Maxx444: yes, seq 478), works (seq 482).**
+            - The fault: for a mission of its own the game goes by a number (`SelectedMapId`) and leaves the last map's path
+              standing. The plugin went by the path alone, and gave Warcraft II's Orc 4 what W1 orc03 gets: units, terrain
+              tables. The game then failed in reading a terrain table (`004EB8A4`). Not new in 0.20.0: the same
+              happened with 0.13.0 (2026-12-31 06:30, W1 human02 and then Warcraft II's Human 1)
+            - Now number and path are read as the game's `LoadMapFile` does (`logic::held`), wherever the plugin asks for the map
+            - Defeat box: on the port's maps two lower buttons in the place of one. Quit to Menu is the game's own word in
+              each language, and goes where the same button of the match's menu goes, without its autosave
+            - Previous: the briefing ends with the menus' background in place of the loading picture
+            - No new files. Tests and lint pass. Kept in `out/plugin/built-0.20.1`, sha256 `01e4e540...74f8e8cb`. Codex's review, round 1 (seq 475): nothing that must be mended
+          - [ ] **0.20.0: straight from the briefing to the match, and from the victory to the next briefing
+            (seq 432, 446). Built and installed 2027-01-02 (Maxx444: yes, seq 458). By the logs of the same day both ways work.**
+            - Briefing: Continue checks the map, sets up the single player match and runs the game's own Start routine
+              from the campaign's screen (`launch`). The custom scenario screen is no longer opened
+            - Victory: the game still goes to its main menu's state, as its outer loop ends the program for the later
+              ones. A hook on `MainMenuScreen` then goes on before anything of the menu is drawn. Without that hook it is as in 0.19.2
+            - The same hook serves the way back from Warcraft II's own briefings
+            - Changed by it: the game speed is no longer set to 6 before a mission; it stays the player's last.
+              Between score screen and briefing one frame is empty
+            - The port's maps are also found one folder deeper, so they can be sorted into folders (seq 448)
+            - No new files. A mission started by hand from Custom Scenario, and a defeat, are as before
+            - Tests and lint pass. Kept in `out/plugin/built-0.20.0`, sha256 `1c88eb13...d00aa927`. Codex's review, round 1 (seq 454): nothing that must be mended
+          - [x] **0.19.2: Warcraft I's music in the menus, and on to the next briefing after a victory (seq 405, 407).
+            Built and installed 2027-01-02 (Maxx444: yes, seq 414); both work in the game (Maxx444, seq 432).**
+            - Why the menus were silent: in its menus the game asks in every frame whether the song is over (`004F8CB0`),
+              and measures from the place the song repeats from (`00552E00`). Before that place the measure is less than
+              nothing, which it takes for the end. The songs now repeat from their beginning. Found in the game's
+              code and by the log of 2027-01-01 20:53; to be heard in the game
+            - What it costs: Classic's two war rooms have a seam where they begin again, about once a minute
+            - After a counted victory the main menu leads on at once to the next mission's briefing, after the
+              twelfth to the list. Custom Scenario and a defeat are as before
+            - From Codex's review of 0.19.1: a hook of the list that cannot be taken out is now in the loader's log
+            - Tests and lint pass. Kept in `out/plugin/built-0.19.2`, sha256 `b6c2854a...3f92678b`. Codex's review, round 1 (seq 411): nothing that must be mended
           - [ ] **Six more of Warcraft I's pictures (2026-12-30): built in `out/unit-sheets-013` and put in the
             plugin's folder with 0.13.0 (Maxx444: yes; the old ones are in `out/plugin/rollback-0.12.0`), not seen in the game yet.** Conjurer (the Mage's place), Warlock (Death Knight), Temple,
             Kennel (Ogre Mound), Stormwind Keep (Castle), Blackrock Spire (Fortress), HD and classic. That makes

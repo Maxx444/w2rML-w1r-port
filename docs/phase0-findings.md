@@ -1,5 +1,7 @@
 # Phase 0 findings (2026-11-23)
 
+> [0.21.1 checkpoint](release-0.21.1.md) ? See the release notes for tested behavior and known issues. The design and research below retain their original scope.
+
 Phase 0 asked: can we read Warcraft I's levels, and what can the Mod Loader carry? Short answers:
 **yes** for the 24 campaign missions, and **the full Warcraft I look only works in lobby games**.
 

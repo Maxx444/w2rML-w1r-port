@@ -67,6 +67,7 @@ const OPEN: &str = "SFileOpen";
 const TEXTURE: &str = "TextureFileRead";
 const MAP_INIT: &str = "GameMapInit";
 const MAP_PATH: &str = "SelectedMapPath";
+const MAP_ID: &str = "SelectedMapId";
 const PICTURE: &str = "StbiLoad";
 /// Where `StbiLoad` is in the game's program, counted from its beginning, in each build whose
 /// routine was checked to have the shape the hook is written for (the same bytes in both, the
@@ -93,6 +94,7 @@ static NEXT_MAP_INIT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static NEXT_PICTURE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 /// Where the game keeps the path of the chosen map; 0 while not known.
 static MAP_PATH_AT: AtomicUsize = AtomicUsize::new(0);
+static MAP_ID_AT: AtomicUsize = AtomicUsize::new(0);
 /// The game's routine that frees memory (`CrtFree`, `void(__cdecl*)(void* p)`); 0 while not known.
 static FREE_AT: AtomicUsize = AtomicUsize::new(0);
 /// The game folder's two names, where the game was started through a link; nothing otherwise.
@@ -228,6 +230,14 @@ fn sound(path: *const c_char) -> Option<std::ffi::CString> {
     quietly(|| crate::hearing::file(&crate::swap::normal(&unsafe { c_bytes(path) }))).flatten()
 }
 
+/// The other version of a song of Warcraft II's, where the music is picked at random (since 0.21.0).
+fn song(path: *const c_char) -> Option<std::ffi::CString> {
+    if !unsafe { ends_like(path, b".wav") } {
+        return None;
+    }
+    quietly(|| crate::music::drawn(&unsafe { c_bytes(path) })).flatten()
+}
+
 fn answer(place: Place, found: bool, size: Option<u32>) {
     quietly(|| {
         if let Some(r) = record().as_mut() {
@@ -245,6 +255,18 @@ pub fn mark(text: &str) {
     });
 }
 
+/// The map the game is about to load: its path, or a text that is none for one of the game's own
+/// (`logic::held`). Nothing where that cannot be told, and then the map gets nothing of ours.
+fn held_map() -> Option<Vec<u8>> {
+    let (path, number) = (MAP_PATH_AT.load(Ordering::Relaxed), MAP_ID_AT.load(Ordering::Relaxed));
+    if path == 0 || number == 0 {
+        return None;
+    }
+    let number = unsafe { core::ptr::read_volatile(number as *const u16) };
+    let text = crate::logic::held(number, String::new);
+    Some(if text.is_empty() { unsafe { c_bytes(path as *const c_char) } } else { text.into_bytes() })
+}
+
 /// Since 0.4.0: a tileset's wall table is the first of its files the game asks for when a match
 /// is about to load, before the map begins to load (`GameMapInit`). The game holds the map's
 /// path by then, so this is where the terrain is decided (`swap::terrain_begins`): the three
@@ -257,8 +279,7 @@ fn terrain_begins(path: *const c_char) {
         if !crate::swap::is_wall_table(&crate::swap::normal(&unsafe { c_bytes(path) })) {
             return;
         }
-        let at = MAP_PATH_AT.load(Ordering::Relaxed);
-        let map = if at == 0 { None } else { Some(unsafe { c_bytes(at as *const c_char) }) };
+        let map = held_map();
         let terrain = crate::swap::terrain_begins(map.as_deref());
         // the plugin's own file, no loader call
         if crate::journal::on() {
@@ -282,6 +303,13 @@ unsafe extern "system" fn open_hook(archive: *mut c_void, path: *const c_char, f
         crate::hearing::went(taken);
         noted(place, taken);
         if taken {
+            answer(place, true, None);
+            return answered;
+        }
+    }
+    if let Some(song) = song(path) {
+        let answered = unsafe { next(archive, song.as_ptr(), flags, handle_out) };
+        if answered & 0xFF != 0 {
             answer(place, true, None);
             return answered;
         }
@@ -333,8 +361,7 @@ unsafe extern "C" fn map_init_hook(saved_game: i32) -> i32 {
         return 0;
     }
     quietly(|| {
-        let at = MAP_PATH_AT.load(Ordering::Relaxed);
-        let map = if at == 0 { None } else { Some(unsafe { c_bytes(at as *const c_char) }) };
+        let map = held_map();
         // first of all: whether this map gets Warcraft I's pictures, before it asks for any
         let units = crate::swap::map_begins(map.as_deref(), saved_game != 0);
         // written down at once, with how full the game is: a loading that fails never gets
@@ -439,8 +466,16 @@ unsafe extern "C" fn picture_hook(path: *const c_char, wide: *mut i32, high: *mu
     if next.is_null() {
         return core::ptr::null_mut();
     }
-    let place = ask(Routine::Picture, path, wanted as u32);
     let next = unsafe { core::mem::transmute::<*mut c_void, PictureFn>(next) };
+    // since 0.20.1: a briefing of Warcraft II's that is left for its missions ends with their background
+    #[cfg(target_arch = "x86")]
+    if let Some(behind) = quietly(|| crate::w2back::background(&unsafe { c_bytes(path) })).flatten() {
+        let pixels = unsafe { next(behind.as_ptr(), wide, high, channels, wanted) };
+        if !pixels.is_null() {
+            return pixels;
+        }
+    }
+    let place = ask(Routine::Picture, path, wanted as u32);
     // by the folder's real name where the game was started through a link, so that the loader
     // sees the game asks for what it got ready
     let real = real_name(path);
@@ -536,13 +571,15 @@ fn place_of(h: &W2rHost, name: &str) -> Result<usize, &'static str> {
     }
 }
 
-/// Where the game keeps the chosen map's path, read once so the map-init hook needs no loader call.
+/// Where the game keeps the chosen map's path and number, read once so the map-init hook needs no loader call.
 fn find_map_path(h: &W2rHost) {
-    let text = W2rStr { ptr: MAP_PATH.as_ptr().cast(), len: MAP_PATH.len() as u32 };
-    let mut symbol: W2rHandle = 0;
-    let mut at: usize = 0;
-    if unsafe { (h.symbol_lookup)(h.token, text, &mut symbol) } == W2R_OK && unsafe { (h.symbol_address)(h.token, symbol, &mut at) } == W2R_OK {
-        MAP_PATH_AT.store(at, Ordering::Relaxed);
+    for (name, place) in [(MAP_PATH, &MAP_PATH_AT), (MAP_ID, &MAP_ID_AT)] {
+        let text = W2rStr { ptr: name.as_ptr().cast(), len: name.len() as u32 };
+        let mut symbol: W2rHandle = 0;
+        let mut at: usize = 0;
+        if unsafe { (h.symbol_lookup)(h.token, text, &mut symbol) } == W2R_OK && unsafe { (h.symbol_address)(h.token, symbol, &mut at) } == W2R_OK {
+            place.store(at, Ordering::Relaxed);
+        }
     }
 }
 
